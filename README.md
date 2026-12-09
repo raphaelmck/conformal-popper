@@ -1,0 +1,30 @@
+# conformal-popper
+
+Toy simulations of POPPER-style sequential falsification with e-values, studying how a conformally calibrated relevance checker trades off Type-I error against power.
+
+## Setup
+
+From the repository root, in a Python ≥ 3.10 virtual environment (the notebooks were run with Python 3.14 in `.venv`):
+
+```bash
+pip install -e ".[dev]"
+```
+
+This installs `toy_popper.py` as an importable module, plus `pytest`, `jupyter` and `nbconvert`.
+
+## Tests
+
+```bash
+pytest
+```
+
+## Notebooks
+
+- `notebooks/01_type1_inflation.ipynb`: Type-I inflation from violating proposals, and the conformally calibrated checker. Self-contained; does not use `toy_popper.py`.
+- `notebooks/02_power.ipynb`: adds $H$-true worlds; Type-I error vs. power trade-off across δ. Writes `figures/02_power_tradeoff.png`.
+
+To re-execute a notebook with outputs saved:
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace notebooks/02_power.ipynb
+```
