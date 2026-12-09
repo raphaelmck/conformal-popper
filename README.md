@@ -10,7 +10,7 @@ From the repository root, in a Python ≥ 3.10 virtual environment (the notebook
 pip install -e ".[dev]"
 ```
 
-This installs `toy_popper.py` as an importable module, plus `pytest`, `jupyter` and `nbconvert`.
+This installs `toy_popper.py` as an importable module, plus `pytest`, `jupyter` and `nbconvert`. Notebooks 02 onward import `toy_popper`; notebook 01 is self-contained and does not.
 
 ## Tests
 
@@ -22,6 +22,7 @@ pytest
 
 - `notebooks/01_type1_inflation.ipynb`: Type-I inflation from violating proposals, and the conformally calibrated checker. Self-contained; does not use `toy_popper.py`.
 - `notebooks/02_power.ipynb`: adds $H$-true worlds; Type-I error vs. power trade-off across δ. Writes `figures/02_power_tradeoff.png`.
+- `notebooks/03_fixed_vs_conformal.ipynb`: POPPER's fixed-threshold checker vs. the conformal checker as the score scale shifts; four-way comparison on miss rate, Type-I error and power. Writes `figures/03_fixed_vs_conformal.png`.
 
 To re-execute a notebook with outputs saved:
 

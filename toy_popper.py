@@ -9,7 +9,10 @@ Beta(a_viol, 1) p-values, while valid proposals are uninformative (Uniform(0, 1)
 probability ``frac_uninformative`` and otherwise Beta(b_valid, 1). A checker sees a relevance
 score that depends only on validity, never on the world: valid R ~ N(mu_valid, 1), violating
 R ~ N(0, 1). The conformal checker accepts a proposal iff R exceeds the k-th order statistic of
-a fresh per-run calibration set of ``n_cal`` violating scores. Each accepted proposal turns its
+a fresh per-run calibration set of ``n_cal`` violating scores. A location shift ``score_shift``
+moves every score (valid, violating and calibration) to model a checker whose score scale is
+more or less generous; the conformal threshold is invariant to it, while POPPER's original
+baseline, a fixed hand-set threshold ``r0`` (accept iff R > r0), is not. Each accepted proposal turns its
 p-value into an e-value e = kappa * p**(kappa - 1); discarded proposals contribute e = 1. A run
 validates if the running product of e-values ever reaches 1 / alpha, even if it later drops.
 """
@@ -17,7 +20,9 @@ validates if the running product of e-values ever reaches 1 / alpha, even if it 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 
@@ -29,6 +34,9 @@ __all__ = [
     "draw_calibration",
     "conformal_k",
     "conformal_threshold",
+    "fixed_threshold_accept",
+    "reference_r0",
+    "fixed_miss_theory",
     "validate",
     "rate",
     "simulate_world",
@@ -50,6 +58,8 @@ class SimConfig:
         frac_uninformative: in the H-true world, fraction of valid proposals with Uniform p.
         mu_valid: mean relevance score of valid proposals (violating mean is 0).
         n_cal: labelled violating proposals per calibration set.
+        score_shift: location shift ``s`` added to every relevance score in a setting: valid
+            ``N(mu_valid + s, 1)``, violating ``N(s, 1)``, calibration ``N(s, 1)``.
     """
 
     alpha: float = 0.1
@@ -62,6 +72,7 @@ class SimConfig:
     frac_uninformative: float = 0.25
     mu_valid: float = 2.0
     n_cal: int = 100
+    score_shift: float = 0.0
 
 
 def _uniform(rng: np.random.Generator, shape) -> np.ndarray:
@@ -112,7 +123,7 @@ def draw_p_values(
 
 
 def draw_scores(rng: np.random.Generator, violating: np.ndarray, cfg: SimConfig) -> np.ndarray:
-    """Draw relevance scores; they depend only on validity, not on the world.
+    """Draw relevance scores; they depend only on validity (and the shift), not on the world.
 
     Args:
         rng: numpy random generator.
@@ -120,11 +131,13 @@ def draw_scores(rng: np.random.Generator, violating: np.ndarray, cfg: SimConfig)
         cfg: simulation config.
 
     Returns:
-        float array of shape ``(n_runs, M)``: ``N(mu_valid, 1)`` for valid proposals,
-        ``N(0, 1)`` for violating ones.
+        float array of shape ``(n_runs, M)``: ``N(mu_valid + s, 1)`` for valid proposals,
+        ``N(s, 1)`` for violating ones, with ``s = cfg.score_shift``. The same generator state
+        gives the same noise for any ``s``, so changing ``s`` is a pure location shift.
     """
     violating = np.asarray(violating, dtype=bool)
-    return rng.normal(np.where(violating, 0.0, cfg.mu_valid), 1.0)
+    s = cfg.score_shift
+    return rng.normal(np.where(violating, 0.0 + s, cfg.mu_valid + s), 1.0)
 
 
 def draw_calibration(rng: np.random.Generator, cfg: SimConfig) -> np.ndarray:
@@ -135,9 +148,10 @@ def draw_calibration(rng: np.random.Generator, cfg: SimConfig) -> np.ndarray:
         cfg: simulation config.
 
     Returns:
-        float array of shape ``(n_runs, n_cal)``, each row sorted ascending.
+        float array of shape ``(n_runs, n_cal)`` of ``N(score_shift, 1)`` draws, each row
+        sorted ascending.
     """
-    return np.sort(rng.normal(0.0, 1.0, size=(cfg.n_runs, cfg.n_cal)), axis=1)
+    return np.sort(rng.normal(0.0 + cfg.score_shift, 1.0, size=(cfg.n_runs, cfg.n_cal)), axis=1)
 
 
 def conformal_k(delta: float, n_cal: int) -> int:
@@ -172,6 +186,46 @@ def conformal_threshold(cal_sorted: np.ndarray, delta: float) -> np.ndarray:
     if k > n_cal:
         return np.full(n_runs, np.inf)
     return cal_sorted[:, k - 1].copy()
+
+
+def fixed_threshold_accept(scores: np.ndarray, r0: float) -> np.ndarray:
+    """POPPER-style fixed-threshold checker: accept iff the score exceeds ``r0`` (strict).
+
+    Args:
+        scores: float array of shape ``(n_runs, M)``.
+        r0: hand-set threshold, held fixed across settings.
+
+    Returns:
+        bool array of shape ``(n_runs, M)``.
+    """
+    return np.asarray(scores) > r0
+
+
+def reference_r0(target_miss: float) -> float:
+    """Fixed threshold with miss rate ``target_miss`` at the reference setting ``s = 0``.
+
+    Violating scores are ``N(0, 1)`` at ``s = 0``, so ``r0 = Phi^{-1}(1 - target_miss)``.
+
+    Args:
+        target_miss: desired P(accept | violating) at ``s = 0``.
+
+    Returns:
+        float threshold ``r0``.
+    """
+    return NormalDist().inv_cdf(1.0 - target_miss)
+
+
+def fixed_miss_theory(r0: float, shift: float) -> float:
+    """Theoretical miss rate of a fixed threshold at score shift ``s``: ``1 - Phi(r0 - s)``.
+
+    Args:
+        r0: fixed threshold.
+        shift: score shift ``s``.
+
+    Returns:
+        float P(accept | violating).
+    """
+    return 1.0 - NormalDist().cdf(r0 - shift)
 
 
 def validate(p: np.ndarray, accepted: np.ndarray, cfg: SimConfig, return_round: bool = False):
@@ -231,24 +285,34 @@ def _summarise(p, accepted, violating, cfg) -> dict:
     }
 
 
-def simulate_world(rng: np.random.Generator, cfg: SimConfig, h_true: bool, deltas) -> dict:
+def simulate_world(
+    rng: np.random.Generator,
+    cfg: SimConfig,
+    h_true: bool,
+    deltas,
+    fixed_thresholds: Sequence[float] = (),
+) -> dict:
     """Simulate one world and evaluate every checker on the same draws.
 
     Draws one set of violating flags, p-values, scores and calibration sets, then applies
     each method to those same draws (paired comparison). Methods: ``"no checker"`` (accept
-    all), ``"oracle"`` (accept iff valid), and ``"conformal δ=<delta>"`` for each delta.
+    all), ``"oracle"`` (accept iff valid), ``"conformal δ=<delta>"`` for each delta, and
+    ``"fixed r0=<r0:.3f>"`` for each fixed threshold. Fixed thresholds reuse the score draws
+    and consume no extra random numbers.
 
     Args:
         rng: numpy random generator.
         cfg: simulation config.
         h_true: False for the H0-true world, True for the H-true world.
         deltas: iterable of conformal miss-rate targets.
+        fixed_thresholds: fixed thresholds ``r0`` for the POPPER-style baseline.
 
     Returns:
         dict mapping method name to a dict with keys ``validation_rate``, ``validation_se``,
         ``P(acc|viol)``, ``P(acc|valid)``, ``mean_accepted`` (accepted proposals per run) and
         ``mean_validation_round`` (mean 1-indexed validation round among validating runs,
-        NaN if none validate). Conformal entries also carry ``delta`` and ``k``.
+        NaN if none validate). Conformal entries also carry ``delta`` and ``k``; fixed
+        entries carry ``r0``.
     """
     violating = draw_violating(rng, cfg)
     p = draw_p_values(rng, violating, cfg, h_true=h_true)
@@ -266,4 +330,8 @@ def simulate_world(rng: np.random.Generator, cfg: SimConfig, h_true: bool, delta
         res["delta"] = float(delta)
         res["k"] = conformal_k(delta, cfg.n_cal)
         out[f"conformal δ={delta:g}"] = res
+    for r0 in fixed_thresholds:
+        res = _summarise(p, fixed_threshold_accept(scores, r0), violating, cfg)
+        res["r0"] = float(r0)
+        out[f"fixed r0={r0:.3f}"] = res
     return out

@@ -170,3 +170,97 @@ def test_simulate_world_basic_invariants():
     assert res["oracle"]["P(acc|viol)"] == 0.0
     assert res["oracle"]["P(acc|valid)"] == 1.0
     assert res["no checker"]["mean_accepted"] == cfg.n_proposals
+
+
+# ---------------------------------------------------------------------------
+# Step 2: score shift and fixed-threshold baseline
+# ---------------------------------------------------------------------------
+from dataclasses import replace  # noqa: E402
+
+
+def _assert_results_equal(a, b, methods=None):
+    methods = a.keys() if methods is None else methods
+    for method in methods:
+        assert a[method].keys() == b[method].keys()
+        for key in a[method]:
+            np.testing.assert_equal(a[method][key], b[method][key])
+
+
+# 1. Defaults unchanged
+def test_default_shift_is_zero_and_identical():
+    assert SimConfig().score_shift == 0.0
+    for h_true in (False, True):
+        a = tp.simulate_world(np.random.default_rng(12), SimConfig(n_runs=2_000), h_true, [0.05])
+        b = tp.simulate_world(
+            np.random.default_rng(12), SimConfig(n_runs=2_000, score_shift=0.0), h_true, [0.05]
+        )
+        assert a.keys() == b.keys()
+        _assert_results_equal(a, b)
+
+
+# 2. Shift is a pure location change
+@pytest.mark.parametrize("s", [-1.0, 0.5, 1.3])
+def test_shift_is_location_change(s):
+    cfg0 = SimConfig(n_runs=1_000)
+    cfg_s = replace(cfg0, score_shift=s)
+    violating = tp.draw_violating(np.random.default_rng(13), cfg0)
+
+    s0 = tp.draw_scores(np.random.default_rng(14), violating, cfg0)
+    ss = tp.draw_scores(np.random.default_rng(14), violating, cfg_s)
+    assert np.allclose(ss, s0 + s)
+
+    c0 = tp.draw_calibration(np.random.default_rng(15), cfg0)
+    cs = tp.draw_calibration(np.random.default_rng(15), cfg_s)
+    assert np.allclose(cs, c0 + s)
+
+
+# 3. Conformal shift invariance
+def test_conformal_shift_invariance():
+    cfg0 = SimConfig(n_runs=20_000)
+    cfg_s = replace(cfg0, score_shift=1.3)
+    violating = tp.draw_violating(np.random.default_rng(16), cfg0)
+
+    def accepted(cfg):
+        rng = np.random.default_rng(17)
+        scores = tp.draw_scores(rng, violating, cfg)
+        lam = tp.conformal_threshold(tp.draw_calibration(rng, cfg), 0.05)
+        return scores > lam[:, None]
+
+    assert (accepted(cfg0) != accepted(cfg_s)).mean() < 1e-5
+
+
+# 4. Fixed-threshold miss rate
+@pytest.mark.parametrize("s", [0.0, 0.5])
+def test_fixed_threshold_miss_rate(s):
+    cfg = SimConfig(n_runs=20_000, score_shift=s)
+    r0 = tp.reference_r0(0.05)
+    violating = np.ones((cfg.n_runs, cfg.n_proposals), dtype=bool)
+    scores = tp.draw_scores(np.random.default_rng(18), violating, cfg)
+    # A fixed threshold makes accept decisions independent across proposals: binomial SE
+    assert_close_prob(tp.fixed_threshold_accept(scores, r0), tp.fixed_miss_theory(r0, s))
+
+
+def test_fixed_threshold_accept_is_strict():
+    np.testing.assert_array_equal(
+        tp.fixed_threshold_accept(np.array([[1.0, 1.5, 2.0]]), 1.5), [[False, False, True]]
+    )
+
+
+# 5. reference_r0
+def test_reference_r0():
+    assert abs(tp.reference_r0(0.05) - 1.6448536) < 1e-6
+    assert abs(tp.fixed_miss_theory(tp.reference_r0(0.05), 0.0) - 0.05) < 1e-12
+
+
+# 6. No extra randomness from fixed thresholds
+def test_fixed_thresholds_consume_no_randomness():
+    cfg = SimConfig(n_runs=2_000, score_shift=0.7)
+    r0 = tp.reference_r0(0.05)
+    for h_true in (False, True):
+        a = tp.simulate_world(np.random.default_rng(19), cfg, h_true, [0.2, 0.05])
+        b = tp.simulate_world(
+            np.random.default_rng(19), cfg, h_true, [0.2, 0.05], fixed_thresholds=[r0]
+        )
+        assert set(b) - set(a) == {"fixed r0=1.645"}
+        _assert_results_equal(a, b)
+        assert b["fixed r0=1.645"]["r0"] == r0
