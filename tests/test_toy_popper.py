@@ -264,3 +264,111 @@ def test_fixed_thresholds_consume_no_randomness():
         assert set(b) - set(a) == {"fixed r0=1.645"}
         _assert_results_equal(a, b)
         assert b["fixed r0=1.645"]["r0"] == r0
+
+
+# ---------------------------------------------------------------------------
+# Step 3: conditional (PAC) guarantee and shared-run evaluation
+# ---------------------------------------------------------------------------
+from statistics import NormalDist  # noqa: E402
+
+N_GRID = [20, 50, 100, 200, 500]
+DELTA_GRID = [0.01, 0.05, 0.1, 0.2]
+GAMMA_GRID = [0.01, 0.05, 0.1]
+
+
+# 1. binom_sf vs brute force
+@pytest.mark.parametrize(
+    "k,n,p", [(1, 1, 0.3), (3, 10, 0.5), (7, 10, 0.9), (0, 5, 0.2), (15, 40, 0.37), (38, 40, 0.95)]
+)
+def test_binom_sf_brute_force(k, n, p):
+    exact = sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(max(k, 0), n + 1))
+    assert abs(tp.binom_sf(k, n, p) - exact) < 1e-12
+
+
+@pytest.mark.parametrize("k", [2501, 2600, 2700])
+def test_binom_sf_large_n_is_accurate(k):
+    # Exact value for Bin(5000, 1/2) by integer arithmetic. lgamma rounding at n = 5000 limits
+    # accuracy to ~1e-12 relative, so compare at 1e-10.
+    from fractions import Fraction
+
+    n = 5000
+    exact = float(Fraction(sum(math.comb(n, i) for i in range(k, n + 1)), 2**n))
+    assert abs(tp.binom_sf(k, n, 0.5) / exact - 1.0) < 1e-10
+
+
+# 2. binom_sf edges
+def test_binom_sf_edges():
+    assert tp.binom_sf(0, 10, 0.3) == 1.0
+    assert tp.binom_sf(-2, 10, 0.3) == 1.0
+    assert tp.binom_sf(11, 10, 0.3) == 0.0
+    assert tp.binom_sf(1, 10, 0.0) == 0.0
+    assert tp.binom_sf(10, 10, 1.0) == 1.0
+    assert tp.prob_miss_exceeds(0.05, 101, 100) == 0.0
+
+
+# 3. Known pac_k values
+@pytest.mark.parametrize(
+    "delta,gamma,n,k", [(0.05, 0.10, 100, 99), (0.10, 0.05, 100, 96), (0.05, 0.05, 1000, 962),
+                        (0.01, 0.10, 100, 101)]
+)
+def test_pac_k_known(delta, gamma, n, k):
+    assert tp.pac_k(delta, gamma, n) == k
+
+
+# 4. LTT equivalence and 5. PAC is stricter than marginal
+@pytest.mark.parametrize("n", N_GRID)
+def test_pac_equals_ltt_and_is_stricter(n):
+    for delta in DELTA_GRID:
+        for gamma in GAMMA_GRID:
+            k = tp.pac_k(delta, gamma, n)
+            assert k == tp.ltt_k(delta, gamma, n), (n, delta, gamma)
+            assert k >= tp.conformal_k(delta, n), (n, delta, gamma)
+
+
+# 6. Exceedance probability by simulation
+@pytest.mark.parametrize("method", ["marginal", "pac"])
+def test_exceedance_probability_by_simulation(method):
+    n, delta, gamma, n_sets = 50, 0.1, 0.1, 20_000
+    k = tp.conformal_k(delta, n) if method == "marginal" else tp.pac_k(delta, gamma, n)
+    cal = tp.draw_calibration(np.random.default_rng(20), SimConfig(n_runs=n_sets, n_cal=n))
+    thr = tp.conformal_threshold(cal, delta) if method == "marginal" else tp.pac_threshold(cal, delta, gamma)
+    exceed = tp.realized_miss(thr) > delta
+    assert_close_prob(exceed, tp.prob_miss_exceeds(delta, k, n))
+
+
+# 7. realized_miss
+@pytest.mark.parametrize("s", [0.0, 0.7])
+def test_realized_miss(s):
+    assert tp.realized_miss(np.inf, s) == 0.0
+    assert abs(tp.realized_miss(NormalDist().inv_cdf(0.95) + s, s) - 0.05) < 1e-9
+    out = tp.realized_miss(np.array([np.inf, 0.0 + s]), s)
+    assert out.shape == (2,) and out[0] == 0.0 and abs(out[1] - 0.5) < 1e-12
+
+
+# 8. draw_runs matches simulate_world
+@pytest.mark.parametrize("h_true", [False, True])
+def test_draw_runs_matches_simulate_world(h_true):
+    cfg = SimConfig(n_runs=3_000)
+    sim = tp.simulate_world(np.random.default_rng(21), cfg, h_true, [0.05])
+    runs = tp.draw_runs(np.random.default_rng(21), cfg, h_true)
+    none, oracle = tp.evaluate_threshold(runs, -np.inf, cfg), tp.evaluate_oracle(runs, cfg)
+    for got, want in [(none, sim["no checker"]), (oracle, sim["oracle"])]:
+        for key in ["validation_rate", "validation_se", "P(acc|viol)", "P(acc|valid)", "mean_accepted"]:
+            assert got[key] == want[key], key
+
+
+# 9. Bayes consistency of P(viol | acc)
+@pytest.mark.parametrize("threshold", [-np.inf, 0.5, 1.645])
+def test_precision_bayes_consistency(threshold):
+    cfg = SimConfig(n_runs=3_000)
+    runs = tp.draw_runs(np.random.default_rng(22), cfg, h_true=False)
+    r = tp.evaluate_threshold(runs, threshold, cfg)
+    pi_hat = runs.violating.mean()
+    a_v, a_ok = r["P(acc|viol)"], r["P(acc|valid)"]
+    assert abs(r["P(viol|acc)"] - a_v * pi_hat / (a_v * pi_hat + a_ok * (1 - pi_hat))) < 1e-12
+
+
+def test_evaluate_threshold_nothing_accepted():
+    cfg = SimConfig(n_runs=500)
+    r = tp.evaluate_threshold(tp.draw_runs(np.random.default_rng(23), cfg, False), np.inf, cfg)
+    assert r["validation_rate"] == 0.0 and math.isnan(r["P(viol|acc)"]) and r["mean_accepted"] == 0.0

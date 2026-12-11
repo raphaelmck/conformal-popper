@@ -15,6 +15,16 @@ more or less generous; the conformal threshold is invariant to it, while POPPER'
 baseline, a fixed hand-set threshold ``r0`` (accept iff R > r0), is not. Each accepted proposal turns its
 p-value into an e-value e = kappa * p**(kappa - 1); discarded proposals contribute e = 1. A run
 validates if the running product of e-values ever reaches 1 / alpha, even if it later drops.
+
+Guarantees. With a fresh calibration set per run, the conformal rank
+``k = ceil((1 - delta)(n_cal + 1))`` bounds the miss rate P(accept | violating) by ``delta``
+*marginally*, i.e. on average over calibration sets. For one fixed calibration set the realized
+miss rate m is random, with exact distribution Beta(n_cal - k + 1, k) for continuous scores, and
+exceeds ``delta`` for nearly half of calibration sets. The PAC (training-conditional) rank
+``pac_k`` instead guarantees P_cal(m > delta) <= gamma; it coincides with learn-then-test using
+binomial p-values and fixed-sequence testing (``ltt_k``). ``draw_runs`` and
+``evaluate_threshold`` evaluate one scalar threshold on a shared set of runs, as when a single
+calibration set is reused in practice.
 """
 
 from __future__ import annotations
@@ -37,9 +47,19 @@ __all__ = [
     "fixed_threshold_accept",
     "reference_r0",
     "fixed_miss_theory",
+    "binom_sf",
+    "prob_miss_exceeds",
+    "pac_k",
+    "ltt_k",
+    "pac_threshold",
+    "realized_miss",
     "validate",
     "rate",
     "simulate_world",
+    "Runs",
+    "draw_runs",
+    "evaluate_threshold",
+    "evaluate_oracle",
 ]
 
 
@@ -181,8 +201,12 @@ def conformal_threshold(cal_sorted: np.ndarray, delta: float) -> np.ndarray:
     Returns:
         float array of shape ``(n_runs,)``; ``inf`` everywhere when ``k > n_cal``.
     """
+    return _threshold_at_rank(cal_sorted, conformal_k(delta, cal_sorted.shape[1]))
+
+
+def _threshold_at_rank(cal_sorted: np.ndarray, k: int) -> np.ndarray:
+    """Column ``k`` (1-indexed) of the sorted calibration scores, or ``inf`` if ``k > n_cal``."""
     n_runs, n_cal = cal_sorted.shape
-    k = conformal_k(delta, n_cal)
     if k > n_cal:
         return np.full(n_runs, np.inf)
     return cal_sorted[:, k - 1].copy()
@@ -228,6 +252,162 @@ def fixed_miss_theory(r0: float, shift: float) -> float:
     return 1.0 - NormalDist().cdf(r0 - shift)
 
 
+def _binom_log_pmf(i: int, n: int, p: float) -> float:
+    """log P(X = i) for X ~ Bin(n, p), with 0 < p < 1."""
+    return (
+        math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+        + i * math.log(p) + (n - i) * math.log1p(-p)
+    )
+
+
+def _binom_sum(lo: int, hi: int, n: int, p: float) -> float:
+    """P(lo <= X <= hi) for X ~ Bin(n, p), with 0 < p < 1, summed in log space."""
+    lo, hi = max(lo, 0), min(hi, n)
+    if lo > hi:
+        return 0.0
+    logs = [_binom_log_pmf(i, n, p) for i in range(lo, hi + 1)]
+    top = max(logs)
+    return min(1.0, math.exp(top) * math.fsum(math.exp(x - top) for x in logs))
+
+
+def _binom_cdf(m: int, n: int, p: float) -> float:
+    """Lower tail P(X <= m) for X ~ Bin(n, p), summed directly (not as 1 - sf)."""
+    if m < 0:
+        return 0.0
+    if m >= n:
+        return 1.0
+    if p <= 0.0:
+        return 1.0  # X = 0 <= m
+    if p >= 1.0:
+        return 0.0  # X = n > m
+    return _binom_sum(0, m, n, p)
+
+
+def binom_sf(k: int, n: int, p: float) -> float:
+    """Upper tail P(X >= k) for X ~ Bin(n, p).
+
+    The pmf is computed in log space with ``math.lgamma`` and summed with log-sum-exp, so the
+    result stays accurate for ``n`` in the thousands.
+
+    Args:
+        k: integer threshold.
+        n: number of trials (>= 0).
+        p: success probability in [0, 1].
+
+    Returns:
+        float in [0, 1]; 1.0 if ``k <= 0`` and 0.0 if ``k > n``.
+    """
+    if k <= 0:
+        return 1.0
+    if k > n:
+        return 0.0
+    if p <= 0.0:
+        return 0.0  # X = 0 < k
+    if p >= 1.0:
+        return 1.0  # X = n >= k
+    return _binom_sum(k, n, n, p)
+
+
+def prob_miss_exceeds(t: float, k: int, n_cal: int) -> float:
+    """Probability over calibration sets that the threshold ``R_(k)`` has miss rate above ``t``.
+
+    For continuous scores the realized miss rate is ``m ~ Beta(n_cal - k + 1, k)`` whatever the
+    score distribution, and ``P(m > t) = P(Bin(n_cal, 1 - t) >= k)``.
+
+    Args:
+        t: miss-rate level.
+        k: 1-indexed rank of the threshold in the calibration set.
+        n_cal: calibration set size.
+
+    Returns:
+        float ``P(m > t)``; 0.0 when ``k > n_cal`` (infinite threshold, miss rate 0).
+    """
+    if k > n_cal:
+        return 0.0
+    return binom_sf(k, n_cal, 1.0 - t)
+
+
+def pac_k(delta: float, gamma: float, n_cal: int) -> int:
+    """PAC (training-conditional) rank: smallest k with ``P_cal(m > delta) <= gamma``.
+
+    ``prob_miss_exceeds(delta, k, n_cal)`` decreases in ``k``, so a binary search finds it.
+
+    Args:
+        delta: miss-rate target.
+        gamma: allowed probability, over calibration sets, of exceeding ``delta``.
+        n_cal: calibration set size.
+
+    Returns:
+        int in ``1..n_cal``, or ``n_cal + 1`` (reject everything) if no rank qualifies.
+    """
+    lo, hi = 1, n_cal + 1  # answer lies in [lo, hi]; hi = n_cal + 1 always qualifies
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if prob_miss_exceeds(delta, mid, n_cal) <= gamma:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def ltt_k(delta: float, gamma: float, n_cal: int) -> int:
+    """Learn-then-test rank with binomial p-values and fixed-sequence testing.
+
+    Candidate thresholds ``R_(n_cal), R_(n_cal - 1), ...`` are tested from the strictest down.
+    For candidate ``R_(j)``, the null "its miss rate exceeds delta" has p-value
+    ``p_j = P(Bin(n_cal, delta) <= n_cal - j)``: the chance of seeing at most ``n_cal - j``
+    calibration scores above it if its miss rate were delta. Testing continues while
+    ``p_j <= gamma``. The counts above each candidate depend only on its rank, so the result does
+    not depend on the observed scores. It equals ``pac_k`` (an independent computation, used as a
+    check).
+
+    Args:
+        delta: miss-rate target.
+        gamma: family-wise error level.
+        n_cal: calibration set size.
+
+    Returns:
+        int: the last rank certified safe, or ``n_cal + 1`` if ``p_{n_cal} > gamma``.
+    """
+    j = n_cal
+    while j >= 1 and _binom_cdf(n_cal - j, n_cal, delta) <= gamma:
+        j -= 1  # R_(j) certified safe; try the next, less strict candidate
+    return j + 1
+
+
+def pac_threshold(cal_sorted: np.ndarray, delta: float, gamma: float) -> np.ndarray:
+    """Per-calibration-set PAC threshold ``R_(k)`` with ``k = pac_k(delta, gamma, n_cal)``.
+
+    Args:
+        cal_sorted: float array of shape ``(n_sets, n_cal)``, rows sorted ascending.
+        delta: miss-rate target.
+        gamma: allowed probability of exceeding ``delta``.
+
+    Returns:
+        float array of shape ``(n_sets,)``; ``inf`` everywhere when ``k > n_cal``.
+    """
+    return _threshold_at_rank(cal_sorted, pac_k(delta, gamma, cal_sorted.shape[1]))
+
+
+_std_normal_cdf = np.vectorize(NormalDist().cdf, otypes=[float])
+
+
+def realized_miss(threshold, shift: float = 0.0) -> np.ndarray:
+    """Exact miss rate of a threshold in the toy model: ``1 - Phi(threshold - s)``.
+
+    Violating scores are ``N(s, 1)``, so P(R > threshold | violating) has this closed form; no
+    Monte Carlo is needed.
+
+    Args:
+        threshold: float or float array of any shape; ``inf`` gives 0.0.
+        shift: score shift ``s``.
+
+    Returns:
+        float array with the shape of ``threshold``.
+    """
+    return 1.0 - _std_normal_cdf(np.asarray(threshold, dtype=float) - shift)
+
+
 def validate(p: np.ndarray, accepted: np.ndarray, cfg: SimConfig, return_round: bool = False):
     """Apply the ever-crosses stopping rule to each run.
 
@@ -247,7 +427,16 @@ def validate(p: np.ndarray, accepted: np.ndarray, cfg: SimConfig, return_round: 
         shape ``(n_runs,)`` giving the 1-indexed proposal at which the product first reaches
         ``1 / alpha``, or -1 if it never does.
     """
-    log_e = np.log(cfg.kappa) + (cfg.kappa - 1.0) * np.log(p)
+    return _validate_log_e(_log_e(p, cfg), accepted, cfg, return_round)
+
+
+def _log_e(p: np.ndarray, cfg: SimConfig) -> np.ndarray:
+    """Per-proposal log e-values ``log(kappa) + (kappa - 1) * log(p)``."""
+    return np.log(cfg.kappa) + (cfg.kappa - 1.0) * np.log(p)
+
+
+def _validate_log_e(log_e: np.ndarray, accepted: np.ndarray, cfg: SimConfig, return_round: bool):
+    """Ever-crosses rule on precomputed log e-values (see ``validate``)."""
     log_E = np.cumsum(np.where(accepted, log_e, 0.0), axis=1)
     crossed = log_E >= np.log(1.0 / cfg.alpha)
     validated = crossed.any(axis=1)
@@ -335,3 +524,83 @@ def simulate_world(
         res["r0"] = float(r0)
         out[f"fixed r0={r0:.3f}"] = res
     return out
+
+
+@dataclass(frozen=True)
+class Runs:
+    """One world's POPPER runs, without calibration, for evaluating fixed thresholds.
+
+    Attributes:
+        violating: bool array of shape ``(n_runs, M)``.
+        p: float array of shape ``(n_runs, M)``.
+        scores: float array of shape ``(n_runs, M)``.
+        log_e: float array of shape ``(n_runs, M)``, per-proposal log e-values.
+    """
+
+    violating: np.ndarray
+    p: np.ndarray
+    scores: np.ndarray
+    log_e: np.ndarray
+
+
+def draw_runs(rng: np.random.Generator, cfg: SimConfig, h_true: bool) -> Runs:
+    """Draw violating flags, p-values and scores for one world, without calibration sets.
+
+    Uses the same functions in the same order as ``simulate_world``, so for the same seed the
+    runs are identical to the ones ``simulate_world`` evaluates.
+
+    Args:
+        rng: numpy random generator.
+        cfg: simulation config.
+        h_true: False for the H0-true world, True for the H-true world.
+
+    Returns:
+        ``Runs`` with arrays of shape ``(n_runs, M)``.
+    """
+    violating = draw_violating(rng, cfg)
+    p = draw_p_values(rng, violating, cfg, h_true=h_true)
+    scores = draw_scores(rng, violating, cfg)
+    return Runs(violating=violating, p=p, scores=scores, log_e=_log_e(p, cfg))
+
+
+def _evaluate(runs: Runs, accepted: np.ndarray, cfg: SimConfig) -> dict:
+    validated = _validate_log_e(runs.log_e, accepted, cfg, return_round=False)
+    m, se = rate(validated)
+    viol = runs.violating
+    n_acc = int(accepted.sum())
+    return {
+        "validation_rate": m,
+        "validation_se": se,
+        "P(acc|viol)": float(accepted[viol].mean()) if viol.any() else float("nan"),
+        "P(acc|valid)": float(accepted[~viol].mean()) if (~viol).any() else float("nan"),
+        "P(viol|acc)": float((accepted & viol).sum() / n_acc) if n_acc else float("nan"),
+        "mean_accepted": float(accepted.sum(axis=1).mean()),
+    }
+
+
+def evaluate_threshold(runs: Runs, threshold: float, cfg: SimConfig) -> dict:
+    """Apply one scalar threshold to every run (accept iff ``score > threshold``).
+
+    Args:
+        runs: output of ``draw_runs``.
+        threshold: scalar threshold; ``-inf`` accepts everything (no checker), ``inf`` nothing.
+        cfg: simulation config (uses ``alpha`` and ``kappa``).
+
+    Returns:
+        dict with ``validation_rate``, ``validation_se``, ``P(acc|viol)``, ``P(acc|valid)``,
+        ``P(viol|acc)`` (NaN if nothing is accepted) and ``mean_accepted`` (per run).
+    """
+    return _evaluate(runs, runs.scores > threshold, cfg)
+
+
+def evaluate_oracle(runs: Runs, cfg: SimConfig) -> dict:
+    """Oracle checker on shared runs: accept iff the proposal is valid.
+
+    Args:
+        runs: output of ``draw_runs``.
+        cfg: simulation config.
+
+    Returns:
+        dict with the same keys as ``evaluate_threshold``.
+    """
+    return _evaluate(runs, ~runs.violating, cfg)
