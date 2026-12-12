@@ -24,6 +24,7 @@ pytest
 - `notebooks/02_power.ipynb`: adds $H$-true worlds; Type-I error vs. power trade-off across δ. Writes `figures/02_power_tradeoff.png`.
 - `notebooks/03_fixed_vs_conformal.ipynb`: POPPER's fixed-threshold checker vs. the conformal checker as the score scale shifts; four-way comparison on miss rate, Type-I error and power. Writes `figures/03_fixed_vs_conformal.png`.
 - `notebooks/04_conditional_guarantee.ipynb`: marginal vs. PAC (training-conditional) calibration; spread of realized miss rates over calibration sets, and end-to-end Type-I error and power with a single calibration set. Writes `figures/04_miss_rate_spread.png` and `figures/04_conditional_tradeoff.png`.
+- `notebooks/05_capped_bound.ipynb`: capped e-values with a Clopper–Pearson bound on P(violating | accepted), certified end-to-end Type-I control, compared with the union bound at the same certified level. Writes `figures/05_capped_vs_c.png` and `figures/05_union_bound_data.png`.
 
 To re-execute a notebook with outputs saved:
 

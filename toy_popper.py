@@ -25,6 +25,18 @@ exceeds ``delta`` for nearly half of calibration sets. The PAC (training-conditi
 binomial p-values and fixed-sequence testing (``ltt_k``). ``draw_runs`` and
 ``evaluate_threshold`` evaluate one scalar threshold on a shared set of runs, as when a single
 calibration set is reused in practice.
+
+Certified end-to-end bound. The union bound alpha + M * delta on false validation is valid but
+vacuous at realistic sizes. Instead, cap each accepted e-value at c and use an upper bound
+delta' on q = P(violating | accepted). Under H0 a capped valid e-value has mean at most
+mu_c = ``capped_valid_mean(c, kappa)`` and a capped violating one at most c, so each accepted
+test multiplies the evidence by at most beta = (1 - delta') mu_c + delta' c in expectation
+(``beta_factor``). Rejecting when the capped product reaches beta**N / alpha_in (N = accepted
+so far; ``validate_capped``) has Type-I error at most alpha_in by Ville's inequality, given
+q <= delta'. A Clopper-Pearson bound on q from an independent mixed calibration set
+(``precision_upper_bound``) fails with probability at most gamma_q, so the end-to-end Type-I
+error is at most alpha_in + gamma_q. This assumes that, given validity, a test's p-value is
+independent of its checker score (true in this model by construction).
 """
 
 from __future__ import annotations
@@ -53,6 +65,10 @@ __all__ = [
     "ltt_k",
     "pac_threshold",
     "realized_miss",
+    "capped_valid_mean",
+    "beta_factor",
+    "clopper_pearson_upper",
+    "true_precision",
     "validate",
     "rate",
     "simulate_world",
@@ -60,6 +76,10 @@ __all__ = [
     "draw_runs",
     "evaluate_threshold",
     "evaluate_oracle",
+    "draw_mixed_calibration",
+    "precision_upper_bound",
+    "validate_capped",
+    "evaluate_capped",
 ]
 
 
@@ -408,6 +428,101 @@ def realized_miss(threshold, shift: float = 0.0) -> np.ndarray:
     return 1.0 - _std_normal_cdf(np.asarray(threshold, dtype=float) - shift)
 
 
+def capped_valid_mean(c: float, kappa: float) -> float:
+    """Mean of a capped e-value ``min(kappa * p**(kappa - 1), c)`` for ``p ~ Uniform(0, 1)``.
+
+    For ``c > kappa`` this is ``1 - (1 - kappa) * (kappa / c) ** (kappa / (1 - kappa))``
+    (``1 - 1 / (4c)`` for ``kappa = 1/2``). The capped e-value is decreasing in ``p``, so this
+    also bounds its mean for any super-uniform p-value.
+
+    Args:
+        c: cap (``> 0``; ``inf`` means no cap).
+        kappa: calibrator parameter in (0, 1).
+
+    Returns:
+        float ``mu_c``: ``c`` if ``c <= kappa`` (the e-value is always at least kappa), 1.0 if
+        ``c`` is infinite.
+    """
+    if math.isinf(c):
+        return 1.0
+    if c <= kappa:
+        return float(c)
+    return 1.0 - (1.0 - kappa) * (kappa / c) ** (kappa / (1.0 - kappa))
+
+
+def beta_factor(delta_prime: float, c: float, kappa: float, tight: bool) -> float:
+    """Per-accepted-test bound ``beta`` on the expected capped e-value under H0.
+
+    With ``q = P(violating | accepted) <= delta_prime``: ``beta_tight = (1 - delta') mu_c +
+    delta' c`` and ``beta_basic = 1 + delta' (c - 1)``, which uses ``mu_c <= 1`` and is never
+    smaller.
+
+    Args:
+        delta_prime: upper bound on q, in [0, 1].
+        c: cap (``inf`` allowed: beta is then infinite unless ``delta_prime = 0``).
+        kappa: calibrator parameter.
+        tight: True for ``beta_tight``, False for ``beta_basic``.
+
+    Returns:
+        float beta (may be below 1 for the tight version).
+    """
+    if delta_prime == 0.0:  # no violators: avoids 0 * inf when c is infinite
+        return capped_valid_mean(c, kappa) if tight else 1.0
+    if tight:
+        return (1.0 - delta_prime) * capped_valid_mean(c, kappa) + delta_prime * c
+    return 1.0 + delta_prime * (c - 1.0)
+
+
+def clopper_pearson_upper(x: int, n: int, gamma: float) -> float:
+    """One-sided Clopper-Pearson upper bound for a binomial proportion.
+
+    Returns the ``u`` with ``P(Bin(n, u) <= x) = gamma``, found by bisection to ``1e-10``, so
+    that ``P(q > u) <= gamma`` when ``x ~ Bin(n, q)``.
+
+    Args:
+        x: observed successes (``0 <= x <= n``).
+        n: trials.
+        gamma: one-sided error level.
+
+    Returns:
+        float upper bound in (0, 1]; 1.0 if ``n == 0`` or ``x == n``.
+    """
+    if n == 0 or x >= n:
+        return 1.0
+    lo, hi = 0.0, 1.0  # P(Bin(n, u) <= x) falls from 1 at u = 0 to 0 at u = 1
+    while hi - lo > 1e-10:
+        mid = (lo + hi) / 2
+        if _binom_cdf(x, n, mid) > gamma:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def _norm_sf(x: float) -> float:
+    """Standard normal upper tail ``1 - Phi(x)``, accurate far into the tail."""
+    return 0.5 * math.erfc(x / math.sqrt(2.0))
+
+
+def true_precision(threshold: float, cfg: SimConfig) -> float:
+    """Exact ``q = P(violating | accepted)`` for a fixed threshold in the toy model.
+
+    With miss rate ``m = 1 - Phi(lambda - s)`` and valid acceptance ``a = 1 - Phi(lambda - mu - s)``,
+    ``q = pi m / (pi m + (1 - pi) a)``.
+
+    Args:
+        threshold: scalar threshold ``lambda``.
+        cfg: simulation config (uses ``pi``, ``mu_valid`` and ``score_shift``).
+
+    Returns:
+        float q; 0.0 if nothing would be accepted.
+    """
+    m = _norm_sf(threshold - cfg.score_shift)
+    a = _norm_sf(threshold - cfg.mu_valid - cfg.score_shift)
+    num, den = cfg.pi * m, cfg.pi * m + (1.0 - cfg.pi) * a
+    return num / den if den > 0 else 0.0
+
+
 def validate(p: np.ndarray, accepted: np.ndarray, cfg: SimConfig, return_round: bool = False):
     """Apply the ever-crosses stopping rule to each run.
 
@@ -563,8 +678,7 @@ def draw_runs(rng: np.random.Generator, cfg: SimConfig, h_true: bool) -> Runs:
     return Runs(violating=violating, p=p, scores=scores, log_e=_log_e(p, cfg))
 
 
-def _evaluate(runs: Runs, accepted: np.ndarray, cfg: SimConfig) -> dict:
-    validated = _validate_log_e(runs.log_e, accepted, cfg, return_round=False)
+def _evaluate(runs: Runs, accepted: np.ndarray, validated: np.ndarray) -> dict:
     m, se = rate(validated)
     viol = runs.violating
     n_acc = int(accepted.sum())
@@ -590,7 +704,8 @@ def evaluate_threshold(runs: Runs, threshold: float, cfg: SimConfig) -> dict:
         dict with ``validation_rate``, ``validation_se``, ``P(acc|viol)``, ``P(acc|valid)``,
         ``P(viol|acc)`` (NaN if nothing is accepted) and ``mean_accepted`` (per run).
     """
-    return _evaluate(runs, runs.scores > threshold, cfg)
+    accepted = runs.scores > threshold
+    return _evaluate(runs, accepted, _validate_log_e(runs.log_e, accepted, cfg, False))
 
 
 def evaluate_oracle(runs: Runs, cfg: SimConfig) -> dict:
@@ -603,4 +718,122 @@ def evaluate_oracle(runs: Runs, cfg: SimConfig) -> dict:
     Returns:
         dict with the same keys as ``evaluate_threshold``.
     """
-    return _evaluate(runs, ~runs.violating, cfg)
+    accepted = ~runs.violating
+    return _evaluate(runs, accepted, _validate_log_e(runs.log_e, accepted, cfg, False))
+
+
+def draw_mixed_calibration(
+    rng: np.random.Generator, cfg: SimConfig, n_mix: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Draw a labelled calibration set of proposals in their natural proportions.
+
+    Unlike ``draw_calibration`` (violating proposals only), this set needs labels for valid
+    proposals too. It is used to bound ``q = P(violating | accepted)``.
+
+    Args:
+        rng: numpy random generator.
+        cfg: simulation config (uses ``pi``, ``mu_valid`` and ``score_shift``).
+        n_mix: number of labelled proposals.
+
+    Returns:
+        ``(violating, scores)``: bool and float arrays of shape ``(n_mix,)``; scores are
+        ``N(mu_valid + s, 1)`` for valid and ``N(s, 1)`` for violating proposals.
+    """
+    violating = rng.random(n_mix) < cfg.pi
+    s = cfg.score_shift
+    scores = rng.normal(np.where(violating, 0.0 + s, cfg.mu_valid + s), 1.0)
+    return violating, scores
+
+
+def precision_upper_bound(
+    mix_violating: np.ndarray, mix_scores: np.ndarray, threshold: float, gamma_q: float
+) -> dict:
+    """Clopper-Pearson upper bound on ``q = P(violating | accepted)`` from a mixed set.
+
+    Given the threshold (chosen independently of this set), the accepted mixed proposals are
+    i.i.d. accepted proposals, so the violators among them are ``Bin(n_acc, q)``.
+
+    Args:
+        mix_violating: bool array of shape ``(n_mix,)``.
+        mix_scores: float array of shape ``(n_mix,)``.
+        threshold: scalar threshold (accept iff ``score > threshold``).
+        gamma_q: one-sided error level of the bound.
+
+    Returns:
+        dict with ``delta_prime`` (1.0 if nothing is accepted), ``n_acc`` and ``x`` (violators
+        among the accepted).
+    """
+    accepted = np.asarray(mix_scores) > threshold
+    n_acc = int(accepted.sum())
+    x = int((accepted & np.asarray(mix_violating, dtype=bool)).sum())
+    return {"delta_prime": clopper_pearson_upper(x, n_acc, gamma_q), "n_acc": n_acc, "x": x}
+
+
+def validate_capped(
+    log_e: np.ndarray,
+    accepted: np.ndarray,
+    cap: float,
+    beta: float,
+    alpha_in: float,
+    mode: str = "running",
+) -> np.ndarray:
+    """Certified rejection rule with capped e-values.
+
+    ``"running"``: accumulate ``min(log e_i, log c) - log beta`` over accepted proposals (0
+    otherwise) and validate if the running sum ever reaches ``log(1 / alpha_in)``, i.e. the
+    capped product reaches ``beta**N / alpha_in`` with ``N`` the number accepted so far.
+    ``"fixed"``: accumulate ``min(log e_i, log c)`` and compare against
+    ``M log beta + log(1 / alpha_in)``; valid only for ``beta >= 1``, where it is never more
+    powerful than the running rule. With ``cap = inf``, ``beta = 1`` and ``alpha_in = alpha``,
+    the running rule is exactly ``validate``.
+
+    Args:
+        log_e: float array of shape ``(n_runs, M)``, per-proposal log e-values.
+        accepted: bool array of shape ``(n_runs, M)``.
+        cap: e-value cap ``c`` (``inf`` for no cap).
+        beta: per-accepted-test factor.
+        alpha_in: inner level.
+        mode: ``"running"`` or ``"fixed"``.
+
+    Returns:
+        bool array of shape ``(n_runs,)``.
+    """
+    capped = np.minimum(log_e, math.log(cap)) if not math.isinf(cap) else log_e
+    log_target = math.log(1.0 / alpha_in)
+    if mode == "running":
+        log_E = np.cumsum(np.where(accepted, capped - math.log(beta), 0.0), axis=1)
+        return (log_E >= log_target).any(axis=1)
+    if mode == "fixed":
+        if beta < 1.0:
+            raise ValueError("the fixed rule needs beta >= 1; use mode='running'")
+        log_E = np.cumsum(np.where(accepted, capped, 0.0), axis=1)
+        return (log_E >= log_e.shape[1] * math.log(beta) + log_target).any(axis=1)
+    raise ValueError(f"unknown mode {mode!r}")
+
+
+def evaluate_capped(
+    runs: Runs,
+    threshold: float,
+    cap: float,
+    beta: float,
+    alpha_in: float,
+    cfg: SimConfig,
+    mode: str = "running",
+) -> dict:
+    """Like ``evaluate_threshold``, but validating with ``validate_capped``.
+
+    Args:
+        runs: output of ``draw_runs``.
+        threshold: scalar threshold (accept iff ``score > threshold``).
+        cap: e-value cap ``c`` (``inf`` for no cap).
+        beta: per-accepted-test factor.
+        alpha_in: inner level.
+        cfg: simulation config (kept for symmetry with ``evaluate_threshold``; the rule's
+            level is ``alpha_in``, not ``cfg.alpha``).
+        mode: ``"running"`` or ``"fixed"``.
+
+    Returns:
+        dict with the same keys as ``evaluate_threshold``.
+    """
+    accepted = runs.scores > threshold
+    return _evaluate(runs, accepted, validate_capped(runs.log_e, accepted, cap, beta, alpha_in, mode))

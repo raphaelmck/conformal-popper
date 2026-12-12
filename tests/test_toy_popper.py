@@ -372,3 +372,132 @@ def test_evaluate_threshold_nothing_accepted():
     cfg = SimConfig(n_runs=500)
     r = tp.evaluate_threshold(tp.draw_runs(np.random.default_rng(23), cfg, False), np.inf, cfg)
     assert r["validation_rate"] == 0.0 and math.isnan(r["P(viol|acc)"]) and r["mean_accepted"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Step 4: capped e-values and certified end-to-end bound
+# ---------------------------------------------------------------------------
+
+
+# 1. capped_valid_mean
+@pytest.mark.parametrize("c", [1, 2, 5, 20])
+def test_capped_valid_mean_half(c):
+    assert abs(tp.capped_valid_mean(c, 0.5) - (1 - 1 / (4 * c))) < 1e-15
+
+
+@pytest.mark.parametrize("kappa", [0.3, 0.5, 0.7])
+def test_capped_valid_mean_monte_carlo(kappa):
+    p = 1.0 - np.random.default_rng(30).random(400_000)
+    e = np.minimum(kappa * p ** (kappa - 1), 3.0)
+    assert abs(e.mean() - tp.capped_valid_mean(3.0, kappa)) <= Z * e.std() / math.sqrt(e.size)
+
+
+def test_capped_valid_mean_edges():
+    assert tp.capped_valid_mean(np.inf, 0.5) == 1.0
+    assert tp.capped_valid_mean(0.4, 0.5) == 0.4
+
+
+# 2. beta_factor
+def test_beta_factor():
+    for d in [0.0, 0.01, 0.05, 0.2, 1.0]:
+        for c in [0.5, 1.0, 2.0, 5.0, 20.0]:
+            assert tp.beta_factor(d, c, 0.5, tight=True) <= tp.beta_factor(d, c, 0.5, tight=False) + 1e-15
+    assert tp.beta_factor(0.0, np.inf, 0.5, tight=False) == 1.0
+    assert tp.beta_factor(0.0, 5.0, 0.5, tight=True) == tp.capped_valid_mean(5.0, 0.5)
+    assert tp.beta_factor(0.0, np.inf, 0.5, tight=True) == 1.0
+    assert tp.beta_factor(0.1, np.inf, 0.5, tight=True) == np.inf
+
+
+# 3. clopper_pearson_upper
+def test_clopper_pearson_known_and_edges():
+    assert abs(tp.clopper_pearson_upper(0, 10, 0.05) - (1 - 0.05 ** (1 / 10))) < 1e-8
+    assert abs(tp.clopper_pearson_upper(0, 10, 0.05) - 0.258866) < 1e-6
+    for x, n, g in [(0, 10, 0.05), (3, 20, 0.1), (12, 500, 0.02), (40, 50, 0.3)]:
+        u = tp.clopper_pearson_upper(x, n, g)
+        assert abs((1 - tp.binom_sf(x + 1, n, u)) - g) < 1e-8
+    assert tp.clopper_pearson_upper(0, 0, 0.05) == 1.0
+    assert tp.clopper_pearson_upper(7, 7, 0.05) == 1.0
+
+
+# 4. Clopper-Pearson coverage
+def test_clopper_pearson_coverage():
+    n, q, gamma, reps = 50, 0.1, 0.1, 20_000
+    xs = np.random.default_rng(31).binomial(n, q, size=reps)
+    upper = {x: tp.clopper_pearson_upper(int(x), n, gamma) for x in np.unique(xs)}
+    miss = np.array([upper[x] < q for x in xs])
+    assert miss.mean() <= gamma + Z * binom_se(gamma, reps)
+
+
+# 5. No cap reduces to the old rule
+@pytest.mark.parametrize("threshold", [-np.inf, 1.645])
+def test_uncapped_reduces_to_validate(threshold):
+    cfg = SimConfig(n_runs=3_000)
+    runs = tp.draw_runs(np.random.default_rng(32), cfg, h_true=True)
+    acc = runs.scores > threshold
+    np.testing.assert_array_equal(
+        tp.validate_capped(runs.log_e, acc, np.inf, 1.0, cfg.alpha), tp.validate(runs.p, acc, cfg)
+    )
+    a = tp.evaluate_capped(runs, threshold, np.inf, 1.0, cfg.alpha, cfg)
+    b = tp.evaluate_threshold(runs, threshold, cfg)
+    assert a == b
+
+
+# 6. Fixed rule is never more powerful than the running rule when beta >= 1
+def test_fixed_rule_subset_of_running():
+    cfg = SimConfig(n_runs=5_000)
+    runs = tp.draw_runs(np.random.default_rng(33), cfg, h_true=True)
+    acc = runs.scores > 0.5
+    for cap in [2.0, 5.0, np.inf]:
+        for beta in [1.0, 1.05, 1.3]:
+            run = tp.validate_capped(runs.log_e, acc, cap, beta, 0.08, "running")
+            fix = tp.validate_capped(runs.log_e, acc, cap, beta, 0.08, "fixed")
+            assert not (fix & ~run).any()
+    with pytest.raises(ValueError):
+        tp.validate_capped(runs.log_e, acc, 5.0, 0.95, 0.08, "fixed")
+
+
+# 7. Validity by simulation with the true q
+@pytest.mark.parametrize("threshold", [tp.reference_r0(0.05), 0.0])
+@pytest.mark.parametrize("cap", [3.0, 10.0])
+@pytest.mark.parametrize("tight", [True, False])
+def test_capped_rule_validity(threshold, cap, tight):
+    cfg, alpha_in = SimConfig(n_runs=20_000), 0.1
+    runs = tp.draw_runs(np.random.default_rng(34), cfg, h_true=False)
+    beta = tp.beta_factor(tp.true_precision(threshold, cfg), cap, cfg.kappa, tight)
+    r = tp.evaluate_capped(runs, threshold, cap, beta, alpha_in, cfg)
+    assert r["validation_rate"] <= alpha_in + Z * binom_se(alpha_in, cfg.n_runs)
+
+
+# 8. true_precision matches simulation
+@pytest.mark.parametrize("threshold", [0.0, 1.645])
+def test_true_precision_matches_simulation(threshold):
+    cfg = SimConfig(n_runs=20_000)
+    runs = tp.draw_runs(np.random.default_rng(35), cfg, h_true=False)
+    r = tp.evaluate_threshold(runs, threshold, cfg)
+    q = tp.true_precision(threshold, cfg)
+    n_acc = int((runs.scores > threshold).sum())  # fixed threshold: accepts are independent
+    assert abs(r["P(viol|acc)"] - q) <= Z * binom_se(q, n_acc)
+    assert abs(tp.true_precision(0.0, SimConfig(pi=0.2, mu_valid=2.0)) - 0.2 * 0.5 / (0.2 * 0.5 + 0.8 * 0.9772498680518208)) < 1e-12
+
+
+# 9. precision_upper_bound coverage
+def test_precision_upper_bound_coverage():
+    cfg, threshold, gamma_q, n_mix, n_sets = SimConfig(), 1.645, 0.1, 500, 2_000
+    q = tp.true_precision(threshold, cfg)
+    rng = np.random.default_rng(36)
+    below = []
+    for _ in range(n_sets):
+        viol, scores = tp.draw_mixed_calibration(rng, cfg, n_mix)
+        below.append(tp.precision_upper_bound(viol, scores, threshold, gamma_q)["delta_prime"] < q)
+    assert np.mean(below) <= gamma_q + Z * binom_se(gamma_q, n_sets)
+
+
+def test_draw_mixed_calibration_and_empty_bound():
+    cfg = SimConfig(score_shift=0.4)
+    viol, scores = tp.draw_mixed_calibration(np.random.default_rng(37), cfg, 50_000)
+    assert viol.shape == scores.shape == (50_000,) and viol.dtype == bool
+    assert_close_prob(viol, cfg.pi)
+    assert abs(scores[viol].mean() - 0.4) <= Z / math.sqrt(viol.sum())
+    assert abs(scores[~viol].mean() - 2.4) <= Z / math.sqrt((~viol).sum())
+    out = tp.precision_upper_bound(viol, scores, np.inf, 0.05)
+    assert out == {"delta_prime": 1.0, "n_acc": 0, "x": 0}
