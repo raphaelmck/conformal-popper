@@ -12,4 +12,4 @@ dependencies = ["numpy", "pandas", "matplotlib"]
 dev = ["pytest", "jupyter", "nbconvert"]
 
 [tool.setuptools]
-py-modules = ["toy_popper"]
+py-modules = ["toy_popper", "toy_sweeps"]
