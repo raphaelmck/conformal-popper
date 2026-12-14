@@ -682,3 +682,101 @@ def test_per_state_clopper_pearson_coverage():
         dp, _, _ = tp.precision_bounds(pilot, pol, "state", S6, gamma_q / S6)
         fail.append(bool(np.any(dp < q_true)))
     assert np.mean(fail) <= gamma_q + Z * binom_se(gamma_q, n_draws)
+
+
+# ---------------------------------------------------------------------------------------------
+# Trajectory-level calibration
+# ---------------------------------------------------------------------------------------------
+
+# 1. Peak evidence reproduces the ever-crosses rule exactly
+@pytest.mark.parametrize("alpha", [0.1, 0.05])
+@pytest.mark.parametrize("h_true", [False, True])
+def test_run_statistic_matches_validate(alpha, h_true):
+    cfg = SimConfig(n_runs=20_000, alpha=alpha)
+    runs = tp.draw_runs(np.random.default_rng(71), cfg, h_true=h_true)
+    accepted = np.random.default_rng(72).random(runs.p.shape) < 0.6
+    s = tp.run_statistic(runs.log_e, accepted)
+    assert np.array_equal(s >= math.log(1 / alpha), tp.validate(runs.p, accepted, cfg))
+    assert (s >= 0).all()
+
+
+# 2. Hand-computed peak evidence
+def test_run_statistic_hand_computed():
+    log_e = np.array([[1.0, -2.0, 1.5], [-1.0, -1.0, 0.0], [3.0, 3.0, 3.0]])
+    accepted = np.array([[True, True, True], [True, True, False], [False, False, False]])
+    assert np.allclose(tp.run_statistic(log_e, accepted), [1.0, 0.0, 0.0])
+
+
+# 3. Marginal guarantee with an atom at 0 (strict inequality handles ties)
+@pytest.mark.parametrize("alpha", [0.1, 0.2])
+def test_trajectory_marginal_with_ties(alpha):
+    rng = np.random.default_rng(73)
+    n_sets, n_traj = 5_000, 50
+
+    def draw(shape):
+        return np.where(rng.random(shape) < 0.6, 0.0, rng.exponential(1.0, shape))
+
+    t_hat = tp.trajectory_threshold(draw((n_sets, n_traj)), alpha)
+    assert t_hat.shape == (n_sets,)
+    validated = tp.trajectory_validate(draw(n_sets), t_hat)
+    assert validated.mean() <= alpha + Z * binom_se(alpha, n_sets)
+
+
+def test_trajectory_marginal_with_ties_atom_above_quantile():
+    # 95% zeros: every threshold is 0, and only the strict inequality keeps the rate below alpha
+    rng = np.random.default_rng(74)
+    s_cal = np.where(rng.random((2_000, 50)) < 0.95, 0.0, rng.exponential(1.0, (2_000, 50)))
+    t_hat = tp.trajectory_threshold(s_cal, 0.1)
+    assert (t_hat == 0).mean() > 0.5
+    assert not tp.trajectory_validate(0.0, 0.0)
+
+
+# 4. PAC rank: share of calibration sets whose exact exceedance is above alpha
+def test_trajectory_pac():
+    alpha, gamma, n_sets, n_traj = 0.1, 0.1, 5_000, 100
+    s_cal = np.random.default_rng(75).exponential(1.0, (n_sets, n_traj))
+    t_hat = tp.trajectory_threshold(s_cal, alpha, gamma=gamma)
+    k = tp.pac_k(alpha, gamma, n_traj)
+    assert np.array_equal(t_hat, np.sort(s_cal, axis=1)[:, k - 1])
+    exceed = np.exp(-t_hat)  # P(S > t) for Exp(1)
+    assert (exceed > alpha).mean() <= gamma + Z * binom_se(gamma, n_sets)
+
+
+# 5. Infeasible rank gives inf and validates nothing
+def test_trajectory_threshold_inf():
+    s_cal = np.random.default_rng(76).exponential(1.0, (3, 5))
+    assert tp.conformal_k(0.1, 5) > 5
+    t_hat = tp.trajectory_threshold(s_cal, 0.1)
+    assert np.isinf(t_hat).all() and t_hat.shape == (3,)
+    assert np.isinf(tp.trajectory_threshold(s_cal[0], 0.1)) and tp.trajectory_threshold(s_cal[0], 0.1).shape == ()
+    assert not tp.trajectory_validate(np.array([0.0, 1e6]), t_hat[0]).any()
+
+
+def test_trajectory_threshold_1d_matches_rows():
+    s_cal = np.random.default_rng(77).exponential(1.0, (4, 200))
+    t2 = tp.trajectory_threshold(s_cal, 0.1)
+    assert np.array_equal(t2, [tp.trajectory_threshold(row, 0.1) for row in s_cal])
+
+
+def test_trajectory_validate_broadcasts():
+    s = np.array([0.0, 1.0, 2.0])
+    t = np.array([0.5, 1.0, np.inf])
+    got = tp.trajectory_validate(s[None, :], t[:, None])
+    assert got.shape == (3, 3)
+    assert np.array_equal(got, [[False, True, True], [False, False, True], [False, False, False]])
+
+
+def test_checker_accept():
+    runs = tp.draw_runs(np.random.default_rng(78), SimConfig(n_runs=1_000), h_true=False)
+    lam = tp.reference_r0(0.05)
+    assert np.array_equal(tp.checker_accept(runs, lam), runs.scores > lam)
+    assert tp.checker_accept(runs, -np.inf).all()
+
+
+def test_run_statistic_adaptive_matches_runs():
+    # Non-adaptive AdaptiveRuns and Runs-style evaluation give the same S for the same acceptance
+    cfg, lam = SimConfig(), tp.reference_r0(0.05)
+    noise = tp.draw_adaptive_noise(np.random.default_rng(79), 2_000, cfg.n_proposals)
+    ar = tp.run_adaptive(noise, cfg, False, AdaptConfig(), tp.static_policy(lam, cfg.n_proposals, 6))
+    s = tp.run_statistic(ar.log_e, ar.accepted)
+    assert np.array_equal(s >= math.log(1 / cfg.alpha), tp.validate(ar.p, ar.scores > lam, cfg))

@@ -52,6 +52,17 @@ sequentially, which bounds the round-averaged miss rate) or per state (``calibra
 with matching Clopper-Pearson bounds on q (``precision_bounds``) and per-proposal beta factors
 for the capped rule (``beta_per_proposal``). ``evaluate_adaptive`` reports validation rates and
 miss rate and q overall, by round and by state.
+
+Trajectory-level calibration. Instead of labelling proposals, treat a whole run as a black box.
+Its peak evidence ``S = max(0, max_n log E_n)`` (``run_statistic``, uncapped e-values) satisfies
+``S >= log(tau)`` iff the run validates at rejection threshold ``tau``, so tuning ``tau`` is
+tuning a threshold on ``S``. From ``n_traj`` calibration runs with H0 known to be true,
+``trajectory_threshold`` sets ``t_hat = S_(k)`` (marginal ``conformal_k`` or PAC ``pac_k``) and
+``trajectory_validate`` validates iff ``S > t_hat``; the strict inequality keeps the guarantee
+valid despite the atom of ``S`` at 0. The guarantee needs only that calibration and deployment
+null runs are exchangeable, so it holds for any checker fixed in advance (``checker_accept``,
+including no checker) and for an adaptive designer if the calibration runs come from the same
+adaptive system; the checker then affects only power.
 """
 
 from __future__ import annotations
@@ -110,6 +121,10 @@ __all__ = [
     "calibrate_pooled",
     "precision_bounds",
     "true_precision_state",
+    "run_statistic",
+    "trajectory_threshold",
+    "trajectory_validate",
+    "checker_accept",
 ]
 
 
@@ -1292,3 +1307,89 @@ def true_precision_state(threshold: float, cfg: SimConfig, adapt: AdaptConfig, r
     a = _norm_sf(threshold - cfg.mu_valid - cfg.score_shift)
     num, den = pi_r * m, pi_r * m + (1.0 - pi_r) * a
     return num / den if den > 0 else 0.0
+
+
+# ---------------------------------------------------------------------------------------------
+# Trajectory-level calibration
+# ---------------------------------------------------------------------------------------------
+
+
+def run_statistic(log_e: np.ndarray, accepted: np.ndarray) -> np.ndarray:
+    """Peak evidence ``S = max(0, max_n log E_n)`` of each run.
+
+    ``log E_n`` is the cumulative sum of ``log_e`` over accepted proposals up to ``n`` (0 for
+    rejected ones), computed exactly as in ``validate``, so ``S >= log(tau)`` iff the uncapped
+    running product ever reaches ``tau`` (for ``tau > 1``). Works for ``Runs`` (with any
+    acceptance array) and ``AdaptiveRuns`` (with ``aruns.accepted``) alike.
+
+    Args:
+        log_e: float array of shape ``(n_runs, M)``, per-proposal log e-values.
+        accepted: bool array of shape ``(n_runs, M)``.
+
+    Returns:
+        float array of shape ``(n_runs,)``, all ``>= 0``; exactly 0 for runs whose evidence
+        never exceeds 1.
+    """
+    log_E = np.cumsum(np.where(accepted, log_e, 0.0), axis=1)
+    return np.maximum(0.0, log_E.max(axis=1))
+
+
+def trajectory_threshold(s_cal: np.ndarray, alpha: float, gamma: float | None = None) -> np.ndarray:
+    """Threshold ``t_hat = S_(k)`` on the peak evidence from null calibration runs.
+
+    Validate a deployed run iff ``S > t_hat`` (strict; see ``trajectory_validate``). With
+    ``gamma=None``, ``k = conformal_k(alpha, n_traj)`` and ``P(validate | H0) <= alpha`` on
+    average over calibration sets (marginal). Otherwise ``k = pac_k(alpha, gamma, n_traj)``
+    and, with probability at least ``1 - gamma`` over the calibration set, the deployed
+    threshold's false-validation rate is at most ``alpha`` (PAC). Both hold with ties (``S``
+    has an atom at 0) because validation uses the strict inequality, and both need only that
+    calibration and deployment null runs are exchangeable.
+
+    Args:
+        s_cal: float array of shape ``(n_sets, n_traj)`` (one calibration set per row) or
+            ``(n_traj,)``; peak evidence of null calibration runs.
+        alpha: target false-validation rate.
+        gamma: if given, allowed probability over calibration sets of exceeding ``alpha``.
+
+    Returns:
+        float array of shape ``(n_sets,)``, or shape ``()`` for 1-D input; ``inf`` when
+        ``k > n_traj`` (never validate).
+    """
+    s_cal = np.asarray(s_cal, dtype=float)
+    n = s_cal.shape[-1]
+    k = conformal_k(alpha, n) if gamma is None else pac_k(alpha, gamma, n)
+    if k > n:
+        return np.full(s_cal.shape[:-1], np.inf)
+    return np.sort(s_cal, axis=-1)[..., k - 1]
+
+
+def trajectory_validate(s: np.ndarray, threshold) -> np.ndarray:
+    """Validate iff the peak evidence exceeds the threshold: ``s > threshold`` (strict).
+
+    Broadcasts, so ``trajectory_validate(s[None, :], t[:, None])`` evaluates ``n_sets``
+    thresholds against ``n_runs`` runs at once.
+
+    Args:
+        s: float array, peak evidence (e.g. shape ``(n_runs,)``).
+        threshold: float or array broadcastable against ``s``.
+
+    Returns:
+        bool array of the broadcast shape.
+    """
+    return np.asarray(s) > np.asarray(threshold)
+
+
+def checker_accept(runs: Runs, lam: float) -> np.ndarray:
+    """Fixed-threshold checker on shared runs: accept iff ``score > lam``.
+
+    ``lam = -inf`` accepts everything (no checker). For the oracle checker use
+    ``~runs.violating`` directly.
+
+    Args:
+        runs: output of ``draw_runs``.
+        lam: scalar checker threshold.
+
+    Returns:
+        bool array of shape ``(n_runs, M)``.
+    """
+    return runs.scores > lam
