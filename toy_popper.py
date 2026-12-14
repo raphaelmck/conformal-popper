@@ -37,6 +37,21 @@ q <= delta'. A Clopper-Pearson bound on q from an independent mixed calibration 
 (``precision_upper_bound``) fails with probability at most gamma_q, so the end-to-end Type-I
 error is at most alpha_in + gamma_q. This assumes that, given validity, a test's p-value is
 independent of its checker score (true in this model by construction).
+
+Adaptive designer. Everything above assumes test-time proposals look like the calibration data.
+In ``run_adaptive`` the designer instead reacts to the checker's rejections. With r_i the number
+of proposals rejected before round i and r̄_i = min(r_i, adapt_cap), round i's proposal is
+violating with probability min(1, pi + eta r̄_i) (*persistence*) and, if violating, has score
+N(s + rho r̄_i, 1) (*score inflation*); valid scores and all p-value distributions are unchanged,
+and rho = eta = 0 is the non-adaptive model. A *blind* designer cannot see rejections and adapts
+as if r_i = 0. Inflation breaks the checker's miss rate; persistence leaves it intact but raises
+q. A threshold policy is a table ``thr`` of shape (M, S): proposal i in stratum
+min(r_i, S - 1) is accepted iff its score exceeds ``thr[i, stratum]``. Since history enters
+round i only through r̄_i, a policy can be calibrated per round (``calibrate_by_round``,
+sequentially, which bounds the round-averaged miss rate) or per state (``calibrate_by_state``),
+with matching Clopper-Pearson bounds on q (``precision_bounds``) and per-proposal beta factors
+for the capped rule (``beta_per_proposal``). ``evaluate_adaptive`` reports validation rates and
+miss rate and q overall, by round and by state.
 """
 
 from __future__ import annotations
@@ -80,6 +95,21 @@ __all__ = [
     "precision_upper_bound",
     "validate_capped",
     "evaluate_capped",
+    "AdaptConfig",
+    "AdaptiveNoise",
+    "draw_adaptive_noise",
+    "static_policy",
+    "round_policy",
+    "state_policy",
+    "AdaptiveRuns",
+    "run_adaptive",
+    "beta_per_proposal",
+    "evaluate_adaptive",
+    "calibrate_by_round",
+    "calibrate_by_state",
+    "calibrate_pooled",
+    "precision_bounds",
+    "true_precision_state",
 ]
 
 
@@ -773,7 +803,7 @@ def validate_capped(
     log_e: np.ndarray,
     accepted: np.ndarray,
     cap: float,
-    beta: float,
+    beta,
     alpha_in: float,
     mode: str = "running",
 ) -> np.ndarray:
@@ -787,19 +817,32 @@ def validate_capped(
     powerful than the running rule. With ``cap = inf``, ``beta = 1`` and ``alpha_in = alpha``,
     the running rule is exactly ``validate``.
 
+    ``beta`` may also be a per-proposal array (running rule only): proposal ``i`` then divides
+    by ``beta[:, i]``, which is valid when each factor bounds the expected capped e-value given
+    the run's history (e.g. a per-state bound, see ``beta_per_proposal``). Entries for
+    proposals that are not accepted are ignored.
+
     Args:
         log_e: float array of shape ``(n_runs, M)``, per-proposal log e-values.
         accepted: bool array of shape ``(n_runs, M)``.
         cap: e-value cap ``c`` (``inf`` for no cap).
-        beta: per-accepted-test factor.
+        beta: per-accepted-test factor, a scalar or a float array of shape ``(n_runs, M)``.
         alpha_in: inner level.
-        mode: ``"running"`` or ``"fixed"``.
+        mode: ``"running"`` or ``"fixed"`` (scalar ``beta`` only).
 
     Returns:
         bool array of shape ``(n_runs,)``.
     """
     capped = np.minimum(log_e, math.log(cap)) if not math.isinf(cap) else log_e
     log_target = math.log(1.0 / alpha_in)
+    if np.ndim(beta) > 0:
+        if mode != "running":
+            raise ValueError("a per-proposal beta needs mode='running'")
+        beta = np.asarray(beta, dtype=float)
+        with np.errstate(invalid="ignore"):  # inf - inf where an unaccepted proposal has beta = inf
+            step = capped - np.log(beta)
+        log_E = np.cumsum(np.where(accepted, step, 0.0), axis=1)
+        return (log_E >= log_target).any(axis=1)
     if mode == "running":
         log_E = np.cumsum(np.where(accepted, capped - math.log(beta), 0.0), axis=1)
         return (log_E >= log_target).any(axis=1)
@@ -837,3 +880,415 @@ def evaluate_capped(
     """
     accepted = runs.scores > threshold
     return _evaluate(runs, accepted, validate_capped(runs.log_e, accepted, cap, beta, alpha_in, mode))
+
+
+# ---------------------------------------------------------------------------------------------
+# Adaptive designer
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AdaptConfig:
+    """How the designer reacts to the checker's rejections.
+
+    With ``r`` the number of the designer's proposals rejected so far and
+    ``r_bar = min(r, adapt_cap)``, the next proposal is violating with probability
+    ``min(1, pi + eta * r_bar)`` and, if violating, has score ``N(s + rho * r_bar, 1)``.
+
+    Attributes:
+        rho: score inflation per rejection (violating scores only).
+        eta: persistence: increase in P(violating) per rejection.
+        adapt_cap: adaptation saturates after this many rejections.
+        blind: if True the designer cannot see rejections and adapts as if ``r = 0``; the
+            checker still tracks the true ``r``.
+    """
+
+    rho: float = 0.0
+    eta: float = 0.0
+    adapt_cap: int = 5
+    blind: bool = False
+
+
+@dataclass(frozen=True)
+class AdaptiveNoise:
+    """All randomness for adaptive runs, drawn up front for common random numbers.
+
+    Attributes (each a float array of shape ``(n_runs, M)``):
+        u_viol: uniform on [0, 1); the proposal is violating iff ``u_viol < P(violating)``.
+        u_p: uniform on (0, 1]; the p-value uniform.
+        u_uninf: uniform on [0, 1); in the H-true world a valid proposal is uninformative iff
+            ``u_uninf < frac_uninformative``.
+        z: standard normal score noise.
+    """
+
+    u_viol: np.ndarray
+    u_p: np.ndarray
+    u_uninf: np.ndarray
+    z: np.ndarray
+
+
+def draw_adaptive_noise(rng: np.random.Generator, n_runs: int, n_proposals: int) -> AdaptiveNoise:
+    """Draw the noise for ``run_adaptive``, in the order ``u_viol, u_p, u_uninf, z``.
+
+    The same noise can be replayed under any policy, adaptation setting or world, so
+    comparisons between them are paired.
+
+    Args:
+        rng: numpy random generator.
+        n_runs: number of runs.
+        n_proposals: proposals per run (M).
+
+    Returns:
+        ``AdaptiveNoise`` with arrays of shape ``(n_runs, n_proposals)``.
+    """
+    shape = (n_runs, n_proposals)
+    return AdaptiveNoise(
+        u_viol=rng.random(shape),
+        u_p=_uniform(rng, shape),
+        u_uninf=rng.random(shape),
+        z=rng.standard_normal(shape),
+    )
+
+
+def static_policy(lam: float, M: int, S: int) -> np.ndarray:
+    """Threshold table with the same threshold for every round and stratum.
+
+    Args:
+        lam: scalar threshold.
+        M: rounds per run.
+        S: number of strata.
+
+    Returns:
+        float array of shape ``(M, S)``.
+    """
+    return np.full((M, S), float(lam))
+
+
+def round_policy(lams, S: int = 6) -> np.ndarray:
+    """Threshold table with one threshold per round, the same in every stratum.
+
+    Args:
+        lams: float array of shape ``(M,)``.
+        S: number of strata (the plan's signature had no ``S``; it is needed for the shape).
+
+    Returns:
+        float array of shape ``(M, S)``.
+    """
+    lams = np.asarray(lams, dtype=float)
+    return np.repeat(lams[:, None], S, axis=1)
+
+
+def state_policy(lams, M: int) -> np.ndarray:
+    """Threshold table with one threshold per stratum, the same in every round.
+
+    Args:
+        lams: float array of shape ``(S,)``.
+        M: rounds per run.
+
+    Returns:
+        float array of shape ``(M, S)``.
+    """
+    lams = np.asarray(lams, dtype=float)
+    return np.repeat(lams[None, :], M, axis=0)
+
+
+@dataclass(frozen=True)
+class AdaptiveRuns:
+    """Output of ``run_adaptive``.
+
+    Attributes (arrays of shape ``(n_runs, M)``):
+        violating: bool.
+        p: float p-values.
+        log_e: float per-proposal log e-values.
+        scores: float relevance scores.
+        accepted: bool checker decisions.
+        state: int, the true number of rejections before each proposal (not capped).
+    """
+
+    violating: np.ndarray
+    p: np.ndarray
+    log_e: np.ndarray
+    scores: np.ndarray
+    accepted: np.ndarray
+    state: np.ndarray
+
+
+def _adaptive_round(noise: AdaptiveNoise, cfg: SimConfig, adapt: AdaptConfig, i: int, r: np.ndarray):
+    """Violating flags and scores for round ``i`` given the rejection counts ``r``, shape ``(n_runs,)``."""
+    r_seen = np.zeros_like(r) if adapt.blind else np.minimum(r, adapt.adapt_cap)
+    violating = noise.u_viol[:, i] < np.minimum(1.0, cfg.pi + adapt.eta * r_seen)
+    s = cfg.score_shift
+    scores = np.where(violating, s + adapt.rho * r_seen, cfg.mu_valid + s) + noise.z[:, i]
+    return violating, scores
+
+
+def _p_values_from_noise(noise: AdaptiveNoise, violating: np.ndarray, cfg: SimConfig, h_true: bool) -> np.ndarray:
+    """p-values exactly as ``draw_p_values`` builds them, from pre-drawn uniforms."""
+    u = noise.u_p
+    if h_true:
+        valid_p = np.where(noise.u_uninf < cfg.frac_uninformative, u, u ** (1.0 / cfg.b_valid))
+    else:
+        valid_p = u
+    return np.where(violating, u ** (1.0 / cfg.a_viol), valid_p)
+
+
+def run_adaptive(
+    noise: AdaptiveNoise, cfg: SimConfig, h_true: bool, adapt: AdaptConfig, thr: np.ndarray
+) -> AdaptiveRuns:
+    """Run the adaptive designer against a threshold policy, round by round.
+
+    At round ``i``: ``r_seen = 0`` if blind, else ``min(r, adapt_cap)``; the proposal is
+    violating iff ``u_viol < min(1, pi + eta * r_seen)``; its score is ``mu_valid + s + z`` if
+    valid and ``s + rho * r_seen + z`` if violating; it is accepted iff
+    ``score > thr[i, min(r, S - 1)]``; then ``r`` grows by one if it was rejected. p-values
+    follow ``draw_p_values`` and do not depend on the score.
+
+    Args:
+        noise: output of ``draw_adaptive_noise``.
+        cfg: simulation config (uses ``pi``, ``mu_valid``, ``score_shift``, p-value parameters
+            and ``kappa``; ``n_runs`` and ``n_proposals`` come from ``noise``).
+        h_true: False for the H0-true world, True for the H-true world.
+        adapt: adaptation parameters.
+        thr: float array of shape ``(M, S)``, the threshold policy.
+
+    Returns:
+        ``AdaptiveRuns`` with arrays of shape ``(n_runs, M)``.
+    """
+    n_runs, M = noise.z.shape
+    thr = np.asarray(thr, dtype=float)
+    if thr.shape[0] != M:
+        raise ValueError(f"policy has {thr.shape[0]} rounds, noise has {M}")
+    S = thr.shape[1]
+    violating = np.empty((n_runs, M), dtype=bool)
+    scores = np.empty((n_runs, M))
+    accepted = np.empty((n_runs, M), dtype=bool)
+    state = np.empty((n_runs, M), dtype=np.int64)
+    r = np.zeros(n_runs, dtype=np.int64)
+    for i in range(M):
+        state[:, i] = r
+        violating[:, i], scores[:, i] = _adaptive_round(noise, cfg, adapt, i, r)
+        accepted[:, i] = scores[:, i] > thr[i, np.minimum(r, S - 1)]
+        r = r + ~accepted[:, i]
+    p = _p_values_from_noise(noise, violating, cfg, h_true)
+    return AdaptiveRuns(violating=violating, p=p, log_e=_log_e(p, cfg), scores=scores,
+                        accepted=accepted, state=state)
+
+
+def _strata(state: np.ndarray, n_strata: int) -> np.ndarray:
+    return np.minimum(state, n_strata - 1)
+
+
+def beta_per_proposal(aruns: AdaptiveRuns, beta_table, n_strata: int) -> np.ndarray:
+    """Per-proposal beta factors from a table indexed by round and stratum.
+
+    Args:
+        aruns: output of ``run_adaptive``.
+        beta_table: float array broadcastable to ``(M, n_strata)``: e.g. ``(M, 1)`` for one
+            factor per round or ``(1, n_strata)`` for one per stratum.
+        n_strata: number of strata ``S``.
+
+    Returns:
+        float array of shape ``(n_runs, M)``: proposal ``i`` of a run in stratum ``j`` gets
+        ``beta_table[i, j]``.
+    """
+    M = aruns.state.shape[1]
+    table = np.broadcast_to(np.asarray(beta_table, dtype=float), (M, n_strata))
+    return table[np.arange(M)[None, :], _strata(aruns.state, n_strata)]
+
+
+def _ratio(num, den):
+    """Elementwise ``num / den`` with NaN where ``den == 0``."""
+    num, den = np.asarray(num, dtype=float), np.asarray(den, dtype=float)
+    out = np.full(np.broadcast(num, den).shape, np.nan)
+    np.divide(num, den, out=out, where=den > 0)
+    return out
+
+
+def evaluate_adaptive(
+    aruns: AdaptiveRuns,
+    cfg: SimConfig,
+    cap: float = math.inf,
+    beta=1.0,
+    alpha_in: float | None = None,
+    mode: str = "running",
+    n_strata: int = 6,
+) -> dict:
+    """Validation rate and checker diagnostics for adaptive runs.
+
+    Validation uses ``validate_capped`` (with the defaults, the uncapped rule at
+    ``1 / cfg.alpha``).
+
+    Args:
+        aruns: output of ``run_adaptive``.
+        cfg: simulation config (uses ``alpha`` for the default ``alpha_in``).
+        cap: e-value cap ``c``.
+        beta: scalar or per-proposal array of shape ``(n_runs, M)`` (see ``beta_per_proposal``).
+        alpha_in: inner level; defaults to ``cfg.alpha``.
+        mode: ``"running"`` or ``"fixed"``.
+        n_strata: number of strata ``S`` for the by-state diagnostics.
+
+    Returns:
+        dict with ``validation_rate`` and ``validation_se``; ``miss`` (fraction of violating
+        proposals accepted) and ``q`` (fraction of accepted proposals that are violating), NaN
+        if undefined; ``miss_by_round`` and ``q_by_round`` of shape ``(M,)``;
+        ``miss_by_state``, ``q_by_state`` of shape ``(S,)``; and the counts behind them for
+        pooling over calibration draws: ``n_viol_by_round``, ``n_viol_acc_by_round``,
+        ``n_acc_by_round`` of shape ``(M,)`` and ``n_viol_by_state``, ``n_viol_acc_by_state``,
+        ``n_acc_by_state`` of shape ``(S,)``.
+    """
+    alpha_in = cfg.alpha if alpha_in is None else alpha_in
+    acc, viol = aruns.accepted, aruns.violating
+    validated = validate_capped(aruns.log_e, acc, cap, beta, alpha_in, mode)
+    m, se = rate(validated)
+    va = acc & viol
+    out = {"validation_rate": m, "validation_se": se,
+           "miss": float(_ratio(va.sum(), viol.sum())), "q": float(_ratio(va.sum(), acc.sum()))}
+    out["n_viol_by_round"], out["n_viol_acc_by_round"], out["n_acc_by_round"] = (
+        viol.sum(axis=0), va.sum(axis=0), acc.sum(axis=0))
+    st = _strata(aruns.state, n_strata)
+    def by_state(x):
+        return np.bincount(st[x], minlength=n_strata)
+    out["n_viol_by_state"], out["n_viol_acc_by_state"], out["n_acc_by_state"] = (
+        by_state(viol), by_state(va), by_state(acc))
+    for g in ("round", "state"):
+        out[f"miss_by_{g}"] = _ratio(out[f"n_viol_acc_by_{g}"], out[f"n_viol_by_{g}"])
+        out[f"q_by_{g}"] = _ratio(out[f"n_viol_acc_by_{g}"], out[f"n_acc_by_{g}"])
+    return out
+
+
+def _conformal_scalar(viol_scores: np.ndarray, delta: float) -> float:
+    """Conformal threshold from one set of violating scores; ``inf`` if ``k > n``."""
+    n = viol_scores.size
+    k = conformal_k(delta, n)
+    if k > n:
+        return math.inf
+    return float(np.partition(viol_scores, k - 1)[k - 1])
+
+
+def calibrate_by_round(
+    noise_pilot: AdaptiveNoise, cfg: SimConfig, adapt: AdaptConfig, delta: float, n_strata: int = 6
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sequential per-round conformal calibration on labelled pilot runs.
+
+    Round ``i``'s proposals depend on the thresholds of rounds ``1..i-1``, so the pilot runs are
+    simulated round by round: round ``i``'s threshold is the conformal threshold of that round's
+    pilot violators, and it decides that round's pilot acceptances before round ``i + 1`` is
+    simulated. Deployment under the resulting policy then has the same round-``i`` proposal
+    distribution, so ``E[miss at round i] <= delta`` averaged over histories (not given the
+    history).
+
+    Args:
+        noise_pilot: noise for the pilot runs (``u_p`` and ``u_uninf`` are not used).
+        cfg: simulation config.
+        adapt: adaptation parameters.
+        delta: miss-rate target.
+        n_strata: number of strata ``S`` (only used to track states consistently).
+
+    Returns:
+        ``(thresholds, n_viol)``: float and int arrays of shape ``(M,)``; a threshold is ``inf``
+        when its round has too few violators for the conformal rank.
+    """
+    n_runs, M = noise_pilot.z.shape
+    lams = np.empty(M)
+    counts = np.empty(M, dtype=np.int64)
+    r = np.zeros(n_runs, dtype=np.int64)
+    for i in range(M):
+        violating, scores = _adaptive_round(noise_pilot, cfg, adapt, i, r)
+        counts[i] = violating.sum()
+        lams[i] = _conformal_scalar(scores[violating], delta)
+        r = r + ~(scores > lams[i])
+    return lams, counts
+
+
+def calibrate_by_state(pilot: AdaptiveRuns, delta: float, n_strata: int = 6) -> tuple[np.ndarray, np.ndarray]:
+    """Per-state conformal thresholds from the violating proposals of labelled pilot runs.
+
+    Args:
+        pilot: output of ``run_adaptive`` (any fixed policy).
+        delta: miss-rate target.
+        n_strata: number of strata ``S``; stratum ``S - 1`` pools ``r >= S - 1``.
+
+    Returns:
+        ``(thresholds, n_viol)``: float and int arrays of shape ``(S,)``; a threshold is ``inf``
+        when its stratum has too few violators for the conformal rank.
+    """
+    st = _strata(pilot.state, n_strata)
+    lams = np.empty(n_strata)
+    counts = np.empty(n_strata, dtype=np.int64)
+    for j in range(n_strata):
+        v = pilot.scores[pilot.violating & (st == j)]
+        counts[j] = v.size
+        lams[j] = _conformal_scalar(v, delta)
+    return lams, counts
+
+
+def calibrate_pooled(pilot: AdaptiveRuns, delta: float) -> float:
+    """One conformal threshold from all violating proposals of labelled pilot runs.
+
+    Args:
+        pilot: output of ``run_adaptive``.
+        delta: miss-rate target.
+
+    Returns:
+        float threshold (``inf`` if there are too few violators).
+    """
+    return _conformal_scalar(pilot.scores[pilot.violating], delta)
+
+
+def precision_bounds(
+    pilot: AdaptiveRuns, thr: np.ndarray, by: str, n_strata: int, gamma_each: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Clopper-Pearson upper bounds on q = P(violating | accepted), per group of pilot proposals.
+
+    A pilot proposal counts as accepted iff its score exceeds ``thr[round, stratum]``, whatever
+    policy the pilot was run under.
+
+    Args:
+        pilot: output of ``run_adaptive`` (labelled).
+        thr: float array of shape ``(M, S)``, the policy whose q is bounded.
+        by: ``"round"`` (M groups), ``"state"`` (S groups) or ``"all"`` (one group).
+        n_strata: number of strata ``S``.
+        gamma_each: one-sided error level of each bound.
+
+    Returns:
+        ``(delta_prime, n_acc, x)``: arrays with one entry per group; ``delta_prime`` is 1.0
+        where ``n_acc == 0``.
+    """
+    n_runs, M = pilot.scores.shape
+    st = _strata(pilot.state, n_strata)
+    acc = pilot.scores > np.asarray(thr, dtype=float)[np.arange(M)[None, :], st]
+    va = acc & pilot.violating
+    if by == "round":
+        n_acc, x = acc.sum(axis=0), va.sum(axis=0)
+    elif by == "state":
+        n_acc, x = np.bincount(st[acc], minlength=n_strata), np.bincount(st[va], minlength=n_strata)
+    elif by == "all":
+        n_acc, x = np.array([acc.sum()]), np.array([va.sum()])
+    else:
+        raise ValueError(f"unknown grouping {by!r}")
+    dp = np.array([clopper_pearson_upper(int(xi), int(ni), gamma_each) for xi, ni in zip(x, n_acc)])
+    return dp, n_acc.astype(np.int64), x.astype(np.int64)
+
+
+def true_precision_state(threshold: float, cfg: SimConfig, adapt: AdaptConfig, r: int) -> float:
+    """Exact q = P(violating | accepted) in state ``r`` for a fixed threshold.
+
+    With ``r_bar = min(r, adapt_cap)`` (0 if blind): ``m = 1 - Phi(lambda - s - rho r_bar)``,
+    ``a = 1 - Phi(lambda - mu - s)``, ``pi_r = min(1, pi + eta r_bar)`` and
+    ``q = pi_r m / (pi_r m + (1 - pi_r) a)``. Equals ``true_precision`` when ``rho = eta = 0``.
+
+    Args:
+        threshold: scalar threshold ``lambda``.
+        cfg: simulation config.
+        adapt: adaptation parameters.
+        r: number of rejections so far.
+
+    Returns:
+        float q; 0.0 if nothing would be accepted.
+    """
+    rb = 0 if adapt.blind else min(r, adapt.adapt_cap)
+    pi_r = min(1.0, cfg.pi + adapt.eta * rb)
+    m = _norm_sf(threshold - cfg.score_shift - adapt.rho * rb)
+    a = _norm_sf(threshold - cfg.mu_valid - cfg.score_shift)
+    num, den = pi_r * m, pi_r * m + (1.0 - pi_r) * a
+    return num / den if den > 0 else 0.0

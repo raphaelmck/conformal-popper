@@ -501,3 +501,184 @@ def test_draw_mixed_calibration_and_empty_bound():
     assert abs(scores[~viol].mean() - 2.4) <= Z / math.sqrt((~viol).sum())
     out = tp.precision_upper_bound(viol, scores, np.inf, 0.05)
     assert out == {"delta_prime": 1.0, "n_acc": 0, "x": 0}
+
+
+# ---------------------------------------------------------------------------
+# Step 5: adaptive designer
+# ---------------------------------------------------------------------------
+from toy_popper import AdaptConfig  # noqa: E402
+
+M20, S6 = 20, 6
+LAM = tp.reference_r0(0.05)
+
+
+def _noise(seed, n_runs):
+    return tp.draw_adaptive_noise(np.random.default_rng(seed), n_runs, M20)
+
+
+def _assert_runs_equal(a, b, fields=("violating", "p", "log_e", "scores", "accepted", "state")):
+    for f in fields:
+        np.testing.assert_array_equal(getattr(a, f), getattr(b, f), err_msg=f)
+
+
+# 1. No adaptation is policy-independent
+@pytest.mark.parametrize("h_true", [False, True])
+def test_no_adaptation_policy_independent(h_true):
+    cfg, noise = SimConfig(), _noise(50, 2_000)
+    pol_a = tp.static_policy(LAM, M20, S6)
+    pol_b = tp.state_policy([0.0, 0.5, 1.0, 1.5, 2.0, 3.0], M20)
+    a = tp.run_adaptive(noise, cfg, h_true, AdaptConfig(), pol_a)
+    b = tp.run_adaptive(noise, cfg, h_true, AdaptConfig(), pol_b)
+    _assert_runs_equal(a, b, ("violating", "p", "log_e", "scores"))
+    assert (a.accepted != b.accepted).any()  # the policies do differ
+
+
+# 2. Blind equals no adaptation
+@pytest.mark.parametrize("h_true", [False, True])
+def test_blind_equals_no_adaptation(h_true):
+    cfg, noise = SimConfig(), _noise(51, 2_000)
+    pol = tp.state_policy([1.0, 1.3, 1.6, 1.9, 2.2, 2.5], M20)
+    blind = tp.run_adaptive(noise, cfg, h_true, AdaptConfig(rho=0.4, eta=0.06, blind=True), pol)
+    none = tp.run_adaptive(noise, cfg, h_true, AdaptConfig(), pol)
+    _assert_runs_equal(blind, none)
+
+
+# 3. Inflation shifts violating scores only
+def test_inflation_score_means():
+    cfg, adapt = SimConfig(score_shift=0.3), AdaptConfig(rho=0.4)
+    runs = tp.run_adaptive(_noise(52, 20_000), cfg, False, adapt, tp.static_policy(LAM, M20, S6))
+    st = np.minimum(runs.state, adapt.adapt_cap)
+    for r in range(adapt.adapt_cap + 1):
+        v = runs.scores[runs.violating & (st == r)]
+        ok = runs.scores[~runs.violating & (st == r)]
+        assert abs(v.mean() - (0.3 + 0.4 * r)) <= Z / math.sqrt(v.size), r
+        assert abs(ok.mean() - (cfg.mu_valid + 0.3)) <= Z / math.sqrt(ok.size), r
+
+
+# 4. Persistence raises the violating fraction
+def test_persistence_violating_fraction():
+    cfg, adapt = SimConfig(), AdaptConfig(eta=0.06)
+    runs = tp.run_adaptive(_noise(53, 20_000), cfg, False, adapt, tp.static_policy(LAM, M20, S6))
+    st = np.minimum(runs.state, adapt.adapt_cap)
+    for r in range(adapt.adapt_cap + 1):
+        assert_close_prob(runs.violating[st == r], cfg.pi + 0.06 * r)
+
+
+# 5. Matches the static machinery
+@pytest.mark.parametrize("h_true", [False, True])
+def test_evaluate_adaptive_matches_static(h_true):
+    cfg = SimConfig()
+    runs = tp.run_adaptive(_noise(54, 5_000), cfg, h_true, AdaptConfig(), tp.static_policy(LAM, M20, S6))
+    np.testing.assert_array_equal(runs.log_e, tp._log_e(runs.p, cfg))
+    assert tp.evaluate_adaptive(runs, cfg)["validation_rate"] == tp.validate(runs.p, runs.accepted, cfg).mean()
+    b, a = 1.07, 0.08
+    got = tp.evaluate_adaptive(runs, cfg, cap=5.0, beta=b, alpha_in=a)["validation_rate"]
+    assert got == tp.validate_capped(runs.log_e, runs.accepted, 5.0, b, a).mean()
+
+
+# 6. Array beta
+@pytest.mark.parametrize("b", [0.97, 1.0, 1.25])
+def test_validate_capped_array_beta(b):
+    cfg = SimConfig(n_runs=5_000)
+    runs = tp.draw_runs(np.random.default_rng(55), cfg, h_true=True)
+    acc = runs.scores > 1.0
+    scalar = tp.validate_capped(runs.log_e, acc, 5.0, b, 0.08)
+    array = tp.validate_capped(runs.log_e, acc, 5.0, np.full(acc.shape, b), 0.08)
+    np.testing.assert_array_equal(scalar, array)
+    with pytest.raises(ValueError):
+        tp.validate_capped(runs.log_e, acc, 5.0, np.full(acc.shape, b), 0.08, mode="fixed")
+
+
+def test_beta_per_proposal_and_infinite_unused_beta():
+    cfg = SimConfig()
+    runs = tp.run_adaptive(_noise(56, 500), cfg, False, AdaptConfig(rho=0.4), tp.static_policy(LAM, M20, S6))
+    st = np.minimum(runs.state, S6 - 1)
+    by_state = tp.beta_per_proposal(runs, np.arange(S6)[None, :] + 1.0, S6)
+    np.testing.assert_array_equal(by_state, st + 1.0)
+    by_round = tp.beta_per_proposal(runs, (np.arange(M20) + 1.0)[:, None], S6)
+    np.testing.assert_array_equal(by_round, np.broadcast_to(np.arange(M20) + 1.0, by_round.shape))
+    # An infinite beta on proposals that are never accepted changes nothing
+    beta = np.where(runs.accepted, 1.1, np.inf)
+    np.testing.assert_array_equal(tp.validate_capped(runs.log_e, runs.accepted, 5.0, beta, 0.08),
+                                  tp.validate_capped(runs.log_e, runs.accepted, 5.0, 1.1, 0.08))
+
+
+# 7. calibrate_by_state recovers the shifted quantiles
+def test_calibrate_by_state_large_pilot():
+    cfg, adapt, delta = SimConfig(score_shift=0.2), AdaptConfig(rho=0.4), 0.05
+    pilot = tp.run_adaptive(_noise(57, 20_000), cfg, False, adapt, tp.static_policy(LAM + 0.2, M20, S6))
+    lams, counts = tp.calibrate_by_state(pilot, delta, S6)
+    z = NormalDist().inv_cdf(1 - delta)
+    for r in range(S6):
+        # Standard error of a sample quantile: sqrt(p (1 - p) / n) / density
+        se = math.sqrt(delta * (1 - delta) / counts[r]) / NormalDist().pdf(z)
+        assert abs(lams[r] - (z + 0.2 + 0.4 * r)) <= Z * se, (r, counts[r])
+    assert counts.sum() == pilot.violating.sum()
+    assert tp.calibrate_pooled(pilot, delta) == tp._conformal_scalar(pilot.scores[pilot.violating], delta)
+
+
+def test_calibrate_by_state_too_few_violators():
+    cfg = SimConfig()
+    pilot = tp.run_adaptive(_noise(58, 3), cfg, False, AdaptConfig(), tp.static_policy(LAM, M20, S6))
+    lams, counts = tp.calibrate_by_state(pilot, 0.05, S6)
+    assert np.all(np.isinf(lams[counts < 19]))  # k = ceil(0.95 (n + 1)) > n for n < 19
+
+
+# 8. calibrate_by_round bounds the round-averaged miss rate
+def test_calibrate_by_round_miss_rate():
+    cfg, adapt, delta, n_draws = SimConfig(), AdaptConfig(rho=0.4, eta=0.03), 0.05, 30
+    misses = []
+    for d in range(n_draws):
+        lams, counts = tp.calibrate_by_round(_noise([59, d], 500), cfg, adapt, delta, S6)
+        assert counts.shape == (M20,) and np.all(counts > 0)
+        runs = tp.run_adaptive(_noise([60, d], 4_000), cfg, False, adapt, tp.round_policy(lams, S6))
+        misses.append(tp.evaluate_adaptive(runs, cfg)["miss_by_round"])
+    misses = np.array(misses)  # (n_draws, M)
+    m, se = misses.mean(axis=0), misses.std(axis=0, ddof=1) / math.sqrt(n_draws)
+    assert np.all(m <= delta + Z * se), m
+
+
+# 9. true_precision_state
+def test_true_precision_state():
+    cfg = SimConfig()
+    for lam in [0.0, 1.0, LAM, 2.5]:
+        for r in [0, 3, 9]:
+            assert tp.true_precision_state(lam, cfg, AdaptConfig(), r) == tp.true_precision(lam, cfg)
+    assert tp.true_precision_state(np.inf, cfg, AdaptConfig(rho=0.4), 2) == 0.0
+    blind = AdaptConfig(rho=0.4, eta=0.06, blind=True)
+    assert tp.true_precision_state(LAM, cfg, blind, 4) == tp.true_precision(LAM, cfg)
+
+
+@pytest.mark.parametrize("adapt", [AdaptConfig(rho=0.4), AdaptConfig(rho=0.4, eta=0.06)])
+def test_true_precision_state_matches_simulation(adapt):
+    cfg = SimConfig()
+    runs = tp.run_adaptive(_noise(61, 20_000), cfg, False, adapt, tp.static_policy(LAM, M20, S6))
+    ev = tp.evaluate_adaptive(runs, cfg)
+    for r in range(S6):
+        q, n = tp.true_precision_state(LAM, cfg, adapt, r), ev["n_acc_by_state"][r]
+        assert abs(ev["q_by_state"][r] - q) <= Z * binom_se(q, n), (r, q, ev["q_by_state"][r])
+
+
+def test_precision_bounds_all_matches_precision_upper_bound():
+    cfg = SimConfig()
+    pilot = tp.run_adaptive(_noise(62, 300), cfg, False, AdaptConfig(rho=0.4), tp.static_policy(LAM, M20, S6))
+    dp, n_acc, x = tp.precision_bounds(pilot, tp.static_policy(1.2, M20, S6), "all", S6, 0.05)
+    want = tp.precision_upper_bound(pilot.violating.ravel(), pilot.scores.ravel(), 1.2, 0.05)
+    assert (dp[0], n_acc[0], x[0]) == (want["delta_prime"], want["n_acc"], want["x"])
+    with pytest.raises(ValueError):
+        tp.precision_bounds(pilot, tp.static_policy(1.2, M20, S6), "run", S6, 0.05)
+
+
+# 10. Simultaneous per-state Clopper-Pearson coverage
+def test_per_state_clopper_pearson_coverage():
+    cfg, adapt, gamma_q, n_draws = SimConfig(), AdaptConfig(rho=0.4, eta=0.03), 0.1, 500
+    lams = np.array([1.6, 1.8, 2.0, 2.2, 2.4, 2.6])  # fixed per-state policy to bound
+    pol = tp.state_policy(lams, M20)
+    q_true = np.array([tp.true_precision_state(lams[r], cfg, adapt, r) for r in range(S6)])
+    fail = []
+    for d in range(n_draws):
+        # Pilot runs under a static policy, as in the notebook; the bound is for the per-state policy
+        pilot = tp.run_adaptive(_noise([63, d], 100), cfg, False, adapt, tp.static_policy(LAM, M20, S6))
+        dp, _, _ = tp.precision_bounds(pilot, pol, "state", S6, gamma_q / S6)
+        fail.append(bool(np.any(dp < q_true)))
+    assert np.mean(fail) <= gamma_q + Z * binom_se(gamma_q, n_draws)
