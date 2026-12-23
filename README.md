@@ -35,6 +35,15 @@ To re-execute a notebook with outputs saved:
 jupyter nbconvert --to notebook --execute --inplace notebooks/02_power.ipynb
 ```
 
+## POPPER experiments
+
+`popper_experiments/` runs the real POPPER agent with a local model on synthetic tasks with known ground truth. It needs POPPER installed in its own Python 3.10 environment from the `conformal-checker` branch, which adds a configurable relevance checker and per-proposal logging, and a model served by Ollama (default `qwen3-coder:30b` on port 11434).
+
+- `worlds.py`: four synthetic worlds (website redesign, tutoring, blood-pressure drug, ad campaign). Each world has a randomized table, an observational table and an explicit H₀, plus labelled test families: one valid family and several violating ones (self-selection, proxy outcomes, post-treatment adjustment, per-protocol analysis, regression to the mean, secular trends). `python worlds.py` prints the family list.
+- `check_worlds.py`: confirms every family label by simulation and writes `results/phase1_world_checks.csv`.
+- `run_one.py`: one POPPER run on a world (`--world NAME --seed S [--h-true]`) or on a folder of CSVs, appending JSONL records to `--log`. Run it with POPPER's environment, from a scratch directory: the agent executes the code it writes.
+- `labels.py`: exports logged proposals to a CSV for hand labelling (`export`) and compares two labellers (`agreement`). See `LABELLING.md` for the rules and the family lists.
+
 ## Main findings
 
 From notebooks 07 and 08, at a certified level of 10% and the default configuration (μ = 2, π = 0.2, a_viol = 0.2, b_valid = 0.4, n_cal = 100, M = 20) unless a parameter is being varied. All results are from the toy simulation.
