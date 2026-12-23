@@ -1,0 +1,18 @@
+\section{Background}\label{sec:background}
+
+\paragraph{E-values.} An e-value is a non-negative statistic with expectation at most 1 under the null. If
+$\EE[e_i \mid \F_{i-1}] \le 1$ for each $i$, the running product $E_t = \prod_{i \le t} e_i$ is a non-negative
+supermartingale, and Ville's inequality \citep{ville} gives $\PP(\sup_t E_t \ge 1/\alpha) \le \alpha$, valid at any
+data-dependent stopping time \citep{ramdas-savi}. A p-value is turned into an e-value by a calibrator \citep{vovk-wang};
+POPPER uses $e = \kappa p^{\kappa - 1}$ with $\kappa = 1/2$.
+
+\paragraph{POPPER.} The designer sees the hypothesis, a description of the data, the tests run so far with their
+p-values, and the proposals the checker rejected. The checker scores each proposal on the rubric
+$\{0.1, 0.2, 0.4, 0.6, 0.8, 1.0\}$ and keeps it if the score is at least $0.8$. The executor tests kept proposals,
+and a run stops after a maximum number of tests or of rejected proposals.
+
+\paragraph{Conformal calibration.} If scores $(R_1, \dots, R_n, R)$ are exchangeable, the order statistic $R_{(k)}$ with
+$k = \lceil (1-\delta)(n+1) \rceil$ satisfies $\PP(R > R_{(k)}) \le \delta$ \citep{vovk-alrw, lei-split, gentle-intro}.
+The guarantee is marginal over the calibration set; a slightly higher rank bounds the miss rate with high probability
+given the calibration set \citep{vovk-conditional, ltt}. Both fail when the new score is not exchangeable with the
+calibration scores, a case addressed by weighted and adaptive variants \citep{tibshirani-shift, gibbs-candes, barber-beyond}.

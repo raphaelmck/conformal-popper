@@ -1,0 +1,66 @@
+\thsection{The conformal checker}\label{sec:checker}
+
+The checker is calibrated on $n$ labelled violating proposals with scores
+$R^{\calib}_1, \dots, R^{\calib}_n$. Let $R^{\calib}_{(1)} \le \dots \le R^{\calib}_{(n)}$ be their order
+statistics, $\delta \in (0,1)$, and
+\[
+  \lamhat = R^{\calib}_{(k)}, \qquad k = \lceil (1-\delta)(n+1) \rceil ,
+\]
+with $\lamhat = +\infty$ (accept nothing) if $k > n$.
+
+\begin{lemma}[miss rate, marginal]\label{lem:conformal}
+Let $R$ be the score of a violating proposal, and suppose that the scores $(R^{\calib}_1, \dots, R^{\calib}_n, R)$
+are exchangeable.
+Then
+\[
+  \PP(R > \lamhat) \le \frac{n + 1 - k}{n+1} \le \delta ,
+\]
+where the probability is over the calibration set and the test proposal. Ties are allowed.
+\end{lemma}
+
+\begin{proof}
+Write $Z_1, \dots, Z_{n+1}$ for $R^{\calib}_1, \dots, R^{\calib}_n, R$, and let
+$N_j = \#\{l \ne j : Z_l < Z_j\}$, the number of values strictly below $Z_j$. If $k \le n$, then $R > R^{\calib}_{(k)}$
+holds if and only if at least $k$ calibration scores are strictly below $R$, i.e.\ $N_{n+1} \ge k$.
+
+At most $n + 1 - k$ indices $j$ can have $N_j \ge k$: if $Z_j$ has at least $k$ values strictly below it, it is
+not among the $k$ smallest values (counting ties in any order), and the remaining $n+1-k$ positions bound how
+many such $j$ there are. By exchangeability, $N_{n+1}$ has the same distribution as each $N_j$, so
+\[
+  \PP(N_{n+1} \ge k) = \frac{1}{n+1} \EE\Bigl[\sum_{j=1}^{n+1} \ind\{N_j \ge k\}\Bigr] \le \frac{n+1-k}{n+1}.
+\]
+Finally $k \ge (1-\delta)(n+1)$ gives $(n+1-k)/(n+1) \le \delta$. If $k > n$ the probability is 0.
+\end{proof}
+
+Lemma~\ref{lem:conformal} is \emph{marginal}: it averages over calibration sets. For one fixed calibration
+set, the realized miss rate $m(\lamhat) = \PP(R > \lamhat \mid R^{\calib})$ is random.
+
+\begin{lemma}[miss rate, training-conditional]\label{lem:pac}
+Suppose $R^{\calib}_1, \dots, R^{\calib}_n, R$ are i.i.d.\ with a continuous distribution function $F$, and let
+$k \in \{1, \dots, n\}$. Then $m(R^{\calib}_{(k)}) \sim \mathrm{Beta}(n-k+1, k)$ and
+\[
+  \PP\bigl(m(R^{\calib}_{(k)}) > \delta\bigr) = \PP\bigl(\mathrm{Bin}(n, 1-\delta) \ge k\bigr).
+\]
+Let $k$ be the smallest rank in $\{1, \dots, n\}$ for which this is at most $\gamma$, and $k = n+1$
+($\lamhat = +\infty$) if there is none. Then $\PP(m(\lamhat) > \delta) \le \gamma$.
+\end{lemma}
+
+\begin{proof}
+$m(\lambda) = 1 - F(\lambda)$, and $U_i = F(R^{\calib}_i)$ are i.i.d.\ uniform, so
+$F(R^{\calib}_{(k)}) = U_{(k)} \sim \mathrm{Beta}(k, n-k+1)$ and $m = 1 - U_{(k)} \sim \mathrm{Beta}(n-k+1, k)$.
+Then $m > \delta$ iff $U_{(k)} < 1 - \delta$ iff at least $k$ of the $U_i$ fall below $1-\delta$, an event of probability
+$\PP(\mathrm{Bin}(n, 1-\delta) \ge k)$. This is non-increasing in $k$, so the smallest qualifying rank is well
+defined, and with $k = n+1$ the miss rate is 0.
+\end{proof}
+
+\begin{remark}\label{rem:ties}
+The bound in Lemma~\ref{lem:pac} holds for any i.i.d.\ scores, ties included. Let $F$ be their distribution function
+and $F^{-1}(u) = \inf\{x : F(x) \ge u\}$. On a probability space carrying i.i.d.\ uniforms $U_1, \dots, U_n$, the
+scores $F^{-1}(U_i)$ have the same joint law as $R^{\calib}_1, \dots, R^{\calib}_n$, and since $F^{-1}$ is non-decreasing,
+their $k$-th order statistic is $F^{-1}(U_{(k)})$. Because $F(F^{-1}(u)) \ge u$, pointwise on that space
+\[
+  m\bigl(F^{-1}(U_{(k)})\bigr) = 1 - F\bigl(F^{-1}(U_{(k)})\bigr) \le 1 - U_{(k)} ,
+\]
+so $\PP(m(R^{\calib}_{(k)}) > \delta) \le \PP(1 - U_{(k)} > \delta) = \PP(\mathrm{Bin}(n, 1-\delta) \ge k)$. The rank coincides
+with learn-then-test \cite{ltt} using binomial p-values and fixed-sequence testing; see also \cite{vovk-conditional}.
+\end{remark}

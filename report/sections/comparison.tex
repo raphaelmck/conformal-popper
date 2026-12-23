@@ -1,0 +1,25 @@
+\subsection{Summary}\label{sec:summary}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X r r}
+\toprule
+method & guarantee & data & fails when & Type-I & power \\
+\midrule
+fixed threshold & none & none & the score scale shifts & 7.9 & 70.7 \\
+union bound (Thm.~\ref{thm:union}) & $\alpha + M\delta$ & labelled violators & vacuous unless $n \gtrsim 1{,}100$ & 7.9 & 68.6 \\
+capped (Thm.~\ref{thm:capped}) & $\alpha_{\mathrm{in}} + \gamma_q$ & 600 labels & the designer adapts & 0.7 & 35.6 \\
+per-state (Prop.~\ref{prop:state}) & $\alpha_{\mathrm{in}} + \sum_s \gamma_s$ & 20{,}000 labels from pilot runs & history matters beyond the state & 1.0 & 40.9 \\
+trajectory, marginal (Thm.~\ref{thm:trajectory}) & $\alpha$ on average & 200 null runs & null tasks differ & 10.2 & 74.5 \\
+trajectory, PAC (Thm.~\ref{thm:trajectory}) & $\alpha_{\mathrm{in}}$ w.p.\ $1-\gamma$ & 200 null runs & null tasks differ & 4.6 & 58.1 \\
+\bottomrule
+\end{tabularx}
+\caption{Guarantees and simulated performance (\%) at the defaults, with nominal or certified level 10\%. The union-bound
+row uses $\delta = 0.05$, where the bound exceeds 1.}
+\label{tab:summary}
+\end{table}
+
+Table~\ref{tab:summary} summarizes the trade-off. Labelled proposals buy a certificate that holds for every
+$P \in H_0$ but costs most of the power and breaks under adaptation. Null runs buy more power and robustness to the
+agents' behaviour, but the guarantee averages over null tasks and holds only if those tasks resemble the deployed ones.

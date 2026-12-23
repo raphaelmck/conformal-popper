@@ -1,0 +1,43 @@
+\section{POPPER with a local language model}\label{sec:popper}
+
+The toy model satisfies the theory's assumptions by construction. To see whether the real agent does, we ran POPPER
+with an open-weights model (\texttt{qwen3-coder:30b}) on four synthetic worlds with known answers: a website redesign,
+a tutoring programme, a blood-pressure drug and an advertising campaign. Each world has a randomized table, on which
+the natural comparison is a valid test, and an observational table, on which it is confounded. For each world we
+listed the tests a designer is likely to propose, labelled each as valid or violating, and checked the labels by
+simulation: valid tests reject at 3--5.5\% under $H_0$, and harmful violating tests (self-selection, proxy outcomes,
+post-treatment adjustment, per-protocol analysis, before/after comparisons) at 63--100\%.
+
+\paragraph{Every null run was falsely validated.} We ran POPPER once per world with $H_0$ true and its default checker.
+All four runs validated the false hypothesis within two tests, each through a harmful violating test that the checker
+scored $1.0$, with a p-value below $10^{-5}$. In two of the four runs, the executed test was not the proposed one
+(Section~\ref{sec:assumptions}).
+
+\paragraph{The rubric cannot be calibrated.} We scored 38 hand-written proposals with known labels (8 valid, 30
+violating) with POPPER's rubric and with the model's probability of answering ``Yes'' to ``is the test's null implied
+by $H_0$?'' (Table~\ref{tab:scores}). The rubric gives most violating proposals the top score, so its conformal
+threshold is $1.0$ and keeps nothing, while its fixed threshold keeps 80\% of violating proposals. Asking about
+implication separates the classes better, best when the model reasons first (AUC 0.88), but the separation lies in
+the far tail: valid proposals get $\PP(\text{Yes}) \approx 1 - 10^{-12}$, and so do 18 of the 30 violating ones. In a
+single run with this calibrated checker, a harmful test scored just above the threshold was accepted and validated a
+false hypothesis, consistent with Section~\ref{sec:bounds}: a 10\% miss rate per proposal is not a 10\% error rate per
+run.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+score & AUC & \multicolumn{2}{c}{kept at $\ge 0.8$ (\%)} & valid kept, conformal (\%) \\
+\cmidrule(lr){3-4}
+ & & valid & violating & \\
+\midrule
+POPPER rubric & 0.67 & 100 & 80 & 0 \\
+$\PP(\text{Yes})$, direct & 0.74 & 100 & 70 & 25 \\
+$\PP(\text{Yes})$, after reasoning & 0.88 & 100 & 60 & 62.5 \\
+\bottomrule
+\end{tabular}
+\caption{Checker scores on 38 labelled proposals. The conformal threshold ($\delta = 0.1$) is computed on the same 30
+violating proposals, so the last column shows separability, not a guarantee.}
+\label{tab:scores}
+\end{table}

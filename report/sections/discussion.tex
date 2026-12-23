@@ -1,0 +1,32 @@
+\section{Discussion}\label{sec:discussion}
+
+A conformal checker does what it promises for each proposal, and a fixed threshold cannot. But POPPER multiplies
+evidence across many proposals, and one accepted violator can validate a false hypothesis, so a guarantee on the
+checker is not a guarantee on the run. Our results suggest the following choices.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item With labelled proposals and a non-adaptive designer, use capped e-values with $c = 3$--$5$. The union bound
+  needs more labels whenever a run has more than about 10 proposals.
+  \item With an adaptive designer, either calibrate per state, which keeps power only with a strong checker, or hide
+  the checker's decisions from the designer.
+  \item With realistic null tasks, calibrate the rejection threshold on null runs with the PAC rule. This needs no
+  labels and no assumptions about the agents, and has more power than the capped method.
+\end{itemize}
+
+The last option moves the difficulty from labelling proposals to finding null tasks: about 200 hypotheses known to be
+false that resemble the deployed ones. Permuted data are not enough, and synthetic worlds like ours are one way to
+build them.
+
+\paragraph{Limitations.} The toy model satisfies Assumption~\ref{as:pvalue} by construction, and its designer reacts
+only to the number of rejections. Our per-state simulation approximates Proposition~\ref{prop:state} rather than
+implementing it. The POPPER experiments are small: one model, four pilot runs labelled by a single annotator, and a
+bank of 38 proposals that we wrote ourselves. Finally, the checkers we studied read only the proposal text, while validity depends on the executed code.
+
+\paragraph{Future work.} Weighted conformal methods \citep{tibshirani-shift, barber-beyond} could correct a known shift
+between labelled and deployed proposals, and adaptive conformal inference \citep{gibbs-candes} could track a drifting
+designer. Conformal selection \citep{jin-candes} would control the fraction of violating tests among those accepted,
+which is the quantity the capped bound needs. A checker that reads the executed code would address the failure our
+pilot exposed.
+
+\paragraph{Code.} The toy model, the notebooks that produce every result above, the synthetic worlds and our
+modifications to POPPER are in the project repository.

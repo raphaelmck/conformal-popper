@@ -1,0 +1,27 @@
+\thsection{Trajectory-level calibration}\label{sec:trajectory}
+
+Instead of labelling proposals, treat a whole run as a black box. Let
+$S = \max\bigl(0, \max_{t \le M} \log E_t\bigr)$ be the run's peak log-evidence, so that the run reaches threshold $\tau > 1$
+iff $S \ge \log \tau$. Run the system on $n$ calibration tasks where $H_0$ is known to hold, with peak evidence
+$S_1, \dots, S_n$, set $\hat t = S_{(k)}$ with $k = \lceil (1-\alpha)(n+1) \rceil$, and validate a deployed run iff $S > \hat t$.
+
+\begin{theorem}[trajectory calibration]\label{thm:trajectory}
+If the deployed run is under $H_0$ and $(S_1, \dots, S_n, S)$ is exchangeable, then
+$\PP(\text{validate}) = \PP(S > \hat t) \le \alpha$. If $(S_1, \dots, S_n, S)$ is i.i.d.\ and $k$ is chosen as in
+Lemma~\ref{lem:pac} with $\delta = \alpha$, then with probability at least $1-\gamma$ over the calibration runs the
+false-validation rate of the threshold actually drawn, $\PP(S > \hat t \mid S_1, \dots, S_n)$, is at most $\alpha$.
+\end{theorem}
+
+\begin{proof}
+The first claim is Lemma~\ref{lem:conformal} applied to the peak evidence instead of checker scores, with
+$\delta = \alpha$; it allows ties, which matters because $S$ has an atom at 0. The second is Lemma~\ref{lem:pac} with
+Remark~\ref{rem:ties}, which also allows ties.
+\end{proof}
+
+Theorem~\ref{thm:trajectory} needs neither Assumption~\ref{as:pvalue} nor any property of the checker, the
+designer or the executor: whatever inflates false validations in the system is calibrated away, provided the
+calibration nulls are exchangeable with the deployed ones. Two caveats follow. First, the guarantee is on average over
+the distribution from which null tasks are drawn, not for every $P \in H_0$, unlike Theorems~\ref{thm:union}
+and~\ref{thm:capped}, which hold for any $P \in H_0$ satisfying their assumptions. Second, exchangeability with the
+deployed nulls is the weak point: calibrating on easier nulls, such as permuted data, under-corrects. Exchangeability
+alone does not give the training-conditional claim, which is why it assumes i.i.d.\ runs.

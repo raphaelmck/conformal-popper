@@ -1,0 +1,13 @@
+\begin{abstract}
+POPPER is a language-model agent that validates a hypothesis by sequential falsification: it proposes tests,
+turns their p-values into e-values, and validates the hypothesis once the product of e-values reaches $1/\alpha$. Its
+Type-I guarantee requires every test's null sub-hypothesis to be implied by the main null, and the only safeguard for
+this is a language-model relevance checker with a hand-set threshold. We calibrate the checker with conformal methods
+and study what this guarantees. A conformal checker bounds the rate at which invalid tests are accepted, but this
+yields only a vacuous bound on a run's Type-I error. Capping the e-values gives a certified bound from a few hundred
+labelled proposals; an adaptive designer breaks it unless the checker is recalibrated for each state of the history
+with training-conditional thresholds; and calibrating POPPER's rejection threshold on null runs controls Type-I error
+without labels. In simulation, the certified capped rule has 0.7\% Type-I error and 36\% power at a 10\% level, and
+trajectory calibration 4.6\% and 58\%. Runs of the real agent on synthetic tasks show the assumptions failing in
+practice.
+\end{abstract}

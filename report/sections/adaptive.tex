@@ -1,0 +1,59 @@
+\thsection{Adaptive proposals}\label{sec:adaptive}
+
+POPPER's designer sees the checker's rejections and the past p-values, so violating proposals at different rounds
+need not be exchangeable with a fixed calibration set. Calibrating separately for each state of the history restores
+the bounds, but only if the thresholds are fixed given the calibration data: marginal per-state calibration is not
+enough.
+
+\begin{proposition}[per-state calibration]\label{prop:state}
+Assume~\ref{as:pvalue}. Let $s_i = s(\F_{i-1})$ be a state taking values in a finite set $\mathcal{S}$ (for example the
+number of rejections so far, capped), and suppose that for every $i$ the conditional law of $R_i$ given $\F_{i-1}$, $V_i = 1$ and the calibration data is a
+law $F_{s_i}$ that depends only on the state. For each $s \in \mathcal{S}$, let the state-$s$ calibration scores be i.i.d.\ from $F_s$,
+independent of the deployed run's data, and let $\lamhat_s$ be the rank of Lemma~\ref{lem:pac} at level
+$\gamma/|\mathcal{S}|$. Accept proposal $i$ iff $R_i > \lamhat_{s_i}$. Then, with probability at least $1-\gamma$ over the
+calibration data, $\PP_{H_0}(\text{validate} \mid \text{calibration data}) \le \alpha + M\delta$, and marginally
+$\PP_{H_0}(\text{validate}) \le \alpha + M\delta + \gamma$.
+
+Separately, for any per-state thresholds $(\lamhat_s)$ (not necessarily those above), suppose that
+$q_i = \PP(V_i = 1 \mid \F_{i-1}, D_i = 1) = q_{s_i}$ depends only on the state. For each $s$, let $\delta'_s$ be a Clopper--Pearson
+bound at level $\gamma_s$ from held-out executed state-$s$ proposals whose violation indicators, given $(\lamhat_s)$ and their
+number, are i.i.d.\ Bernoulli$(q_s)$, the held-out data being independent of the data that set $(\lamhat_s)$ and of the
+deployed run's data. Then the capped rule of Theorem~\ref{thm:capped} with per-proposal factor
+$\beta_i = (1 - \delta'_{s_i})\mu_c + \delta'_{s_i} c$ satisfies, with probability at least $1 - \sum_{s \in \mathcal{S}} \gamma_s$ over the
+held-out data, $\PP_{H_0}(\text{validate} \mid \text{calibration and held-out data}) \le \alpha_{\mathrm{in}}$, and marginally
+$\PP_{H_0}(\text{validate}) \le \alpha_{\mathrm{in}} + \sum_{s \in \mathcal{S}} \gamma_s$.
+\end{proposition}
+
+\begin{proof}
+By Lemma~\ref{lem:pac} (and Remark~\ref{rem:ties}) and a union bound over states, the event
+$G = \{m_s(\lamhat_s) \le \delta \text{ for all } s\}$, where $m_s(\lambda) = \PP_{R \sim F_s}(R > \lambda)$, has probability at
+least $1-\gamma$. Conditionally on the calibration data the thresholds are fixed, so
+$\PP(A_i = 1 \mid \F_{i-1}, V_i = 1, \text{calibration data}) = m_{s_i}(\lamhat_{s_i})$, which is at most $\delta$ on $G$ whatever
+the state. Hence $\PP(D_i = 1, V_i = 1 \mid \text{calibration data}) \le \delta$ on $G$, and Theorem~\ref{thm:union} applies
+conditionally on the calibration data. For the capped rule, the bounds $\delta'_s$ are $\F_0$-measurable, so $\beta_i$ is
+$\F_{i-1}$-measurable, and on the event $\{q_s \le \delta'_s \text{ for all } s\}$ the proof of Theorem~\ref{thm:capped} goes through
+with $\beta_i$ in place of $\beta$, conditionally on the calibration and held-out data. By the Clopper--Pearson guarantee
+and a union bound over states, the complement has probability at most $\sum_s \gamma_s$. Neither part uses independence
+between states.
+\end{proof}
+
+Both conditions in Proposition~\ref{prop:state} matter.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{Marginal per-state thresholds fail.} The state depends on earlier acceptances, which depend on the random
+  thresholds, so conditioning on a state selects calibration draws. Take $s_i = \min(r_i, 1)$ with $r_i$ the number of
+  rejections before proposal $i$, every proposal violating with i.i.d.\ $R_i \sim \mathrm{Uniform}(0,1)$, and marginal thresholds
+  $\lamhat_0, \lamhat_1$ from independent calibration sets of size $n$, so that $m_s = 1 - \lamhat_s$ has mean at most $\delta$. Proposal 2 is
+  in state 0 only if proposal 1 was accepted, so $\PP(A_2 = 1, V_2 = 1) = \EE[m_0^2] + \EE[1-m_0]\,\EE[m_1]$. When
+  $(1-\delta)(n+1)$ is an integer, $\EE m_s = \delta$ and this equals $\delta + \mathrm{Var}(m_0) > \delta$; for $n = 1$,
+  $\delta = 1/2$ it is $7/12$.
+  \item \emph{Calibration draws must be independent.} Pooling every visit to state $s$ within a pilot run makes the number
+  of state-$s$ scores depend on their values. In the same setup (every proposal violating, i.i.d.\ uniform scores,
+  $s_i = \min(r_i, 1)$), take one pilot run of three proposals with pilot threshold $0.3$ and $\delta = 1/2$, and calibrate
+  state 0 on all its state-0 scores: the threshold has miss rate $0.51715 > 0.5$ (exact computation). Using at most one score per state from each independent pilot run, such as that of the first violating proposal in
+  state $s$, avoids this: whether proposal $i$ is that first one is decided by $\F_{i-1}$ and $V_i$, so its score still has
+  law $F_s$, and scores from different runs are independent.
+\end{itemize}
+
+Our simulation of an adaptive designer (notebook~06\simref) pools visits and uses marginal ranks, so it approximates
+this procedure; at its sample sizes the inflation term $\delta(1-\delta)/(n+2)$ is below $0.0003$.

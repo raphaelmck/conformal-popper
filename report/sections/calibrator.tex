@@ -1,0 +1,22 @@
+\thsection{The calibrator}\label{sec:calibrator}
+
+\begin{lemma}\label{lem:calibrator}
+Let $p \in [0,1]$ be super-uniform, $\PP(p \le u) \le u$ for all $u \in [0,1]$, and $\kappa \in (0,1)$. Then
+$\EE[\kappa p^{\kappa-1}] \le 1$, and for a cap $c > \kappa$,
+\[
+  \EE\bigl[\min(\kappa p^{\kappa-1}, c)\bigr] \le \mu_c \coloneqq 1 - (1-\kappa)\Bigl(\frac{\kappa}{c}\Bigr)^{\kappa/(1-\kappa)} < 1 .
+\]
+For $\kappa = 1/2$, $\mu_c = 1 - 1/(4c)$.
+\end{lemma}
+
+\begin{proof}
+Both $f(p) = \kappa p^{\kappa-1}$ and $f_c(p) = \min(f(p), c)$ are non-increasing. A super-uniform $p$ is
+stochastically larger than $U \sim \mathrm{Uniform}(0,1)$, so $\EE f(p) \le \EE f(U)$, and likewise for $f_c$.
+Now $\EE f(U) = \int_0^1 \kappa u^{\kappa-1}\,du = 1$. For the capped version, $f(u) = c$ at
+$u^* = (\kappa/c)^{1/(1-\kappa)}$, so
+\[
+  \EE f_c(U) = c\,u^* + \int_{u^*}^1 \kappa u^{\kappa-1}\,du = c\,u^* + 1 - (u^*)^{\kappa}.
+\]
+Since $c\,u^* = \kappa (\kappa/c)^{1/(1-\kappa) - 1} = \kappa (u^*)^{\kappa}$, this equals $1 - (1-\kappa)(u^*)^\kappa$,
+which is $\mu_c$.
+\end{proof}

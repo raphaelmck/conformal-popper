@@ -1,0 +1,97 @@
+\thsection{End-to-end bounds}\label{sec:bounds}
+
+\begin{theorem}[union bound]\label{thm:union}
+Assume~\ref{as:pvalue}, and that $\PP(D_i = 1, V_i = 1) \le \delta$ for every $i \le M$. Then
+\[
+  \PP_{H_0}(\text{the run validates } H) \le \alpha + M\delta .
+\]
+\end{theorem}
+
+\begin{proof}
+Let $E'_t = \prod_{i \le t:\, D_i = 1,\, V_i = 0} e_i$, the evidence from executed valid proposals only. Since $D_i$ and
+$V_i$ are $\G_i$-measurable and $E'_{i-1}$ is $\F_{i-1}$-measurable,
+\[
+  \EE[E'_i \mid \G_i] = E'_{i-1}\Bigl(1 - D_i(1-V_i) + \EE\bigl[D_i(1-V_i)\, e_i \bigm| \G_i\bigr]\Bigr) \le E'_{i-1},
+\]
+because $\EE[D_i(1-V_i)\, e_i \mid \G_i] \le D_i(1-V_i)$: on $\{D_i = 1, V_i = 0\}$ the conditional mean of $e_i$ is at most 1 by Assumption~\ref{as:pvalue}
+and Lemma~\ref{lem:calibrator}. By the tower property ($\F_{i-1} \subseteq \G_i$),
+$\EE[E'_i \mid \F_{i-1}] \le E'_{i-1}$, so $(E'_t)$ is a non-negative supermartingale with $E'_0 = 1$, and Ville's
+inequality \cite{ville} gives $\PP(\max_{t \le M} E'_t \ge 1/\alpha) \le \alpha$.
+
+Let $B = \{\exists\, i \le M : D_i = 1, V_i = 1\}$. On $B^c$ no violating test is executed, so $E_t = E'_t$ for all $t$.
+Hence
+\[
+  \PP\Bigl(\max_{t \le M} E_t \ge 1/\alpha\Bigr) \le \PP(B) + \PP\Bigl(\max_{t \le M} E'_t \ge 1/\alpha\Bigr)
+  \le \sum_{i=1}^M \PP(D_i = 1, V_i = 1) + \alpha \le M\delta + \alpha. \qedhere
+\]
+\end{proof}
+
+The condition of Theorem~\ref{thm:union} is about the joint probability, marginal over the calibration data. The
+conformal checker supplies it in two ways.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{Marginal.} If the designer is non-adaptive, i.e.\ each $(R_i, V_i)$ is independent of the calibration data
+  and of earlier proposals' outcomes, and given $V_i = 1$ the score $R_i$ is exchangeable with the calibration scores,
+  then Lemma~\ref{lem:conformal} gives
+  $\PP(D_i = 1, V_i = 1) \le \PP(A_i = 1, V_i = 1) = \PP(V_i = 1)\,\PP(R_i > \lamhat \mid V_i = 1) \le \delta$ (if
+  $\PP(V_i = 1) = 0$, then $\PP(D_i = 1, V_i = 1) = 0 \le \delta$ directly).
+  \item \emph{Training-conditional.} If the calibration scores are i.i.d.\ with distribution function $F$, $\lamhat$ is the
+  rank of Lemma~\ref{lem:pac} (ties allowed by Remark~\ref{rem:ties}), and for every $i$ the conditional law of $R_i$ given $\F_{i-1}$, $V_i = 1$ and the calibration
+  data is $F$, then
+  given the calibration data $\PP(D_i = 1, V_i = 1 \mid R^{\calib}) \le \EE[V_i\, m(\lamhat) \mid R^{\calib}] \le m(\lamhat)$. With
+  probability at least $1-\gamma$ over the calibration data, $m(\lamhat) \le \delta$ and so
+  $\PP_{H_0}(\text{validate} \mid R^{\calib}) \le \alpha + M\delta$; marginally the bound is $\alpha + M\delta + \gamma$.
+\end{itemize}
+
+The bound is vacuous at realistic sizes: with $M = 15$ and a total level of $0.2$ at $\alpha = 0.1$, it needs
+$\delta \le 0.1/15 = 1/150$, hence at least $n = 1/\delta - 1 = 149$ labelled violating proposals for the conformal rank
+to be finite, and many more for the threshold to accept anything valid.
+
+\begin{theorem}[capped e-values]\label{thm:capped}
+Fix a cap $c > \kappa$ and $\delta' \in [0,1]$, and let $\beta = (1-\delta')\mu_c + \delta' c$. Assume~\ref{as:pvalue}, and
+that for every $i$, almost surely,
+\[
+  \PP(D_i = 1, V_i = 1 \mid \F_{i-1}) \le \delta'\, \PP(D_i = 1 \mid \F_{i-1}) ,
+\]
+i.e.\ $q_i \coloneqq \PP(V_i = 1 \mid \F_{i-1}, D_i = 1) \le \delta'$ wherever $\PP(D_i = 1 \mid \F_{i-1}) > 0$. Validate if
+\[
+  Q_t \coloneqq \prod_{i \le t:\, D_i = 1} \frac{\min(e_i, c)}{\beta} \ge \frac{1}{\alpha_{\mathrm{in}}} \quad \text{for some } t \le M.
+\]
+Then
+$\PP_{H_0}(\text{validate}) \le \alpha_{\mathrm{in}}$.
+\end{theorem}
+
+\begin{proof}
+By the tower property through $\G_i$, Assumption~\ref{as:pvalue} and Lemma~\ref{lem:calibrator},
+$\EE[D_i(1-V_i)\min(e_i, c) \mid \F_{i-1}] \le \mu_c\, \PP(D_i = 1, V_i = 0 \mid \F_{i-1})$, and trivially
+$\EE[D_i V_i \min(e_i, c) \mid \F_{i-1}] \le c\, \PP(D_i = 1, V_i = 1 \mid \F_{i-1})$. Writing $\pi_i = \PP(D_i = 1 \mid \F_{i-1})$ and
+$v_i = \PP(D_i = 1, V_i = 1 \mid \F_{i-1}) \le \delta' \pi_i$,
+\[
+  \EE[D_i \min(e_i, c) \mid \F_{i-1}] \le \mu_c (\pi_i - v_i) + c\, v_i = \mu_c \pi_i + (c - \mu_c) v_i
+  \le \pi_i \bigl((1-\delta')\mu_c + \delta' c\bigr) = \pi_i\, \beta ,
+\]
+using $c \ge \mu_c$. Hence
+\[
+  \EE[Q_i \mid \F_{i-1}] = Q_{i-1}\Bigl(1 - \pi_i + \EE[D_i \min(e_i, c) \mid \F_{i-1}]/\beta\Bigr) \le Q_{i-1} ,
+\]
+so $(Q_t)$ is a non-negative supermartingale started at 1, and Ville's inequality gives the claim.
+\end{proof}
+
+In practice $\delta'$ is estimated. Let $\delta'$ be the one-sided Clopper--Pearson upper bound \cite{clopper-pearson}
+at level $\gamma_q$ on the share of violating tests among the executed proposals of a held-out labelled set, with
+$\delta' = 1$ if it has none. Suppose this set is independent of the deployed run's data and of the calibration data that
+set $\lamhat$; that, given $\lamhat$ and the number of executed held-out proposals, their violation indicators are i.i.d.\
+Bernoulli$(q)$, where $q = q(\lamhat)$ is the violating share among executed proposals under the threshold $\lamhat$; and
+that $q_i = q$ for every $i$ in the deployed run (a non-adaptive designer). Then $\{q \le \delta'\}$ has probability at least $1-\gamma_q$, and on it
+Theorem~\ref{thm:capped} applies conditionally on the held-out set. So with probability at least $1-\gamma_q$ over the
+held-out set, $\PP_{H_0}(\text{validate} \mid \text{held-out set}) \le \alpha_{\mathrm{in}}$, and marginally
+$\PP_{H_0}(\text{validate}) \le \alpha_{\mathrm{in}} + \gamma_q$.
+
+\begin{remark}
+A violating executed test multiplies the capped evidence by at most $c$ instead of by an unbounded amount, which is
+why the cost of a missed violation enters $\beta$ only through $\delta' c$. The rule divides by $\beta$ once per
+executed test, so it remains valid when $\beta < 1$ (possible when $\delta'$ is small). A fixed-horizon alternative,
+validating when $\prod_{i \le t:\, D_i = 1} \min(e_i, c) \ge \beta^M / \alpha_{\mathrm{in}}$, is valid only for
+$\beta \ge 1$ and is never more powerful. Accepted proposals that fail to execute must be left out of the product: with
+$e_i = 1$ and $\beta < 1$, counting them would multiply $Q_t$ by $1/\beta > 1$ at no cost.
+\end{remark}

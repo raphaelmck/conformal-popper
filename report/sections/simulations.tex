@@ -1,0 +1,131 @@
+\section{Simulation study}\label{sec:sim}
+
+\subsection{A toy model of POPPER}\label{sec:sim-model}
+
+A run has $M = 20$ proposals, each violating independently with probability $\pi = 0.2$. Under $H_0$, valid p-values
+are $\mathrm{Uniform}(0,1)$ and violating ones $\mathrm{Beta}(0.2, 1)$. Under $H$, violating p-values are unchanged, and
+valid ones are $\mathrm{Beta}(0.4, 1)$, or uniform with probability $0.25$, since a valid test need not be informative.
+The checker sees a score that depends only on validity: $N(\mu, 1)$ with $\mu = 2$ if valid, $N(0, 1)$ if violating.
+Given validity, the p-value is independent of the score, so Assumption~\ref{as:pvalue} holds. We use $\kappa = 1/2$ and
+$\alpha = 0.1$, and the conformal checker uses $n = 100$ labelled violating scores and $\delta = 0.05$ ($k = 96$).
+Type-I error and power are validation rates under $H_0$ and $H$, estimated from 100{,}000 runs per setting.
+Where a guarantee is conditional on the calibration data, we average over 50--200 calibration sets.
+
+\subsection{Violating proposals and the union bound}\label{sec:sim-inflation}
+
+Without a checker, 67.6\% of null runs are falsely validated (Table~\ref{tab:inflation}). The conformal checker's miss
+rate matches $\delta$, and its Type-I error falls below 10\% for $\delta \le 0.05$. The union bound of
+Theorem~\ref{thm:union} holds in every row but is far from tight: 30\% against a realized 7.9\% at $\delta = 0.05$. The
+checker also discards valid proposals, so power falls from the oracle's 83.8\% to 68.6\%.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+checker & miss rate & Type-I error & power & bound $\alpha + M\pi\delta$ \\
+\midrule
+none & 100 & 67.6 & 97.5 & -- \\
+conformal, $\delta = 0.10$ & 9.9 & 12.5 & 77.8 & 50 \\
+conformal, $\delta = 0.05$ & 5.0 & 7.9 & 68.6 & 30 \\
+conformal, $\delta = 0.01$ & 1.0 & 2.9 & 40.1 & 14 \\
+oracle & 0 & 4.0 & 83.8 & 10 \\
+\bottomrule
+\end{tabular}
+\caption{Error rates in the toy model (\%). The bound is Theorem~\ref{thm:union} with $\PP(A_i = 1, V_i = 1) = \pi\delta$.}
+\label{tab:inflation}
+\end{table}
+
+\subsection{Fixed against conformal thresholds}\label{sec:sim-fixed}
+
+An LLM's score scale changes with the model, prompt and domain. We shift every score by $s$ and compare a threshold
+fixed at $r_0 = \Phi^{-1}(0.95)$, tuned for a 5\% miss rate at $s = 0$, with a conformal threshold recalibrated at each
+$s$ (Figure~\ref{fig:fixed}). The fixed threshold's Type-I error rises from 1.9\% at $s = -1$ to 25.2\% at $s = 1$,
+and its power falls to 34.2\% at $s = -1$. The conformal threshold depends only on ranks, so its decisions do not
+change with $s$: 7.8\% Type-I error and 69.1\% power throughout. Changing the checker's quality $\mu$ instead leaves the
+fixed threshold's miss rate at 5\%, so what breaks it is the scale, which is exactly what ranks remove.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{03_fixed_vs_conformal.png}
+\caption{Fixed and conformal thresholds as every score shifts by $s$: (a) miss rate, (b) Type-I error, (c) power.}
+\label{fig:fixed}
+\end{figure}
+
+\subsection{Marginal against training-conditional calibration}\label{sec:sim-pac}
+
+With one calibration set, the marginal threshold's realized miss rate exceeds $\delta$ with probability
+$\PP(\mathrm{Bin}(100, 0.95) \ge 96) = 43.6\%$ (Lemma~\ref{lem:pac}); the PAC rank $k = 99$ at $\gamma = 0.1$ reduces this to
+3.7\%. End to end, 14\% of calibration sets give the marginal threshold a Type-I error above $\alpha$, against 1\% for
+PAC, at a cost in power of 69.6\% to 55.5\%.
+
+\subsection{Certified bounds}\label{sec:sim-capped}
+
+We compare two methods certified at total level 10\%. The \emph{union bound} uses a PAC threshold with miss rate
+$\delta_U$ and runs the uncapped rule at $\alpha_{\mathrm{in}} = 0.1 - M\delta_U - \gamma_U$. The \emph{capped method}
+(Theorem~\ref{thm:capped}) uses the same 100 violating scores for the threshold and a held-out set of 500 labelled
+proposals for a Clopper--Pearson bound on $q$ at $\gamma_q = 0.02$, with $\alpha_{\mathrm{in}} = 0.08$.
+
+The union bound is infeasible with fewer than about 1{,}100 calibration scores at $M = 20$, and has 7.5\% power with
+2{,}000. The capped method has 35.6\% power from 600 labels, best at caps $c = 3$--5 (Figure~\ref{fig:capped}). It is
+very conservative: its Type-I error is 0.70\%, because the bound charges each accepted test $\beta \approx 1.13$ while
+an accepted test's capped e-value averages about $0.99$ under $H_0$. Across one-at-a-time sweeps of every model
+parameter, its Type-I error never exceeded 1.8\%. The union bound needs fewer labels only for $M \le 10$.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{05_capped_vs_c.png}
+\caption{The capped method against the cap $c$: (a) power, (b) Type-I error, with the Clopper--Pearson bound on $q$ or
+the true $q$, for marginal (solid) and PAC (dashed) thresholds.}
+\label{fig:capped}
+\end{figure}
+
+\subsection{An adaptive designer}\label{sec:sim-adaptive}
+
+Let $\bar r_i$ be the number of proposals rejected before round $i$, capped at 5. After rejections the designer either
+rewords violating proposals to score higher, $R \sim N(\rho \bar r_i, 1)$ (inflation), or proposes more of them,
+$\PP(\text{violating}) = \pi + \eta \bar r_i$ (persistence). History enters only through $\bar r_i$, so
+Proposition~\ref{prop:state} applies with state $\bar r_i$.
+
+Static calibration breaks (Figure~\ref{fig:adaptive}, top). At $\rho = 0.4$ the miss rate is 40\% against a target of
+5\%, and PAC thresholds do not help, since they guard against an unlucky calibration set rather than a shift.
+Persistence leaves the miss rate intact but raises $q$ above its bound. The capped method's certificate is then void,
+and its Type-I error reaches 15.4\% at $\rho = 0.8$ and 28.0\% with $\rho = 0.4$, $\eta = 0.06$.
+
+Per-state calibration on labelled pilot runs restores the guarantees, with Type-I error at most 1.7\% in every setting,
+but under inflation it keeps little power: 40.9\% without adaptation, 5.6\% at $\rho = 0.4$
+(Figure~\ref{fig:adaptive}, bottom). Calibrating per round fails, because the capped rule needs $q$ bounded given each
+run's history, not on average over runs. A designer that cannot see the checker's decisions keeps 37\% power. A
+stronger checker recovers per-state power, from 7\% of that at $\mu = 1.5$ to 97\% at $\mu = 4$, while eight times more
+pilot data barely helps.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{06_static_breaks.png}\\[0.4em]
+\includegraphics[width=\linewidth]{06_fixes.png}
+\caption{An adaptive designer. Top: static calibration under score inflation $\rho$: (a) miss rate, (b) $q$ and its
+bound, (c) Type-I error. Bottom: the capped method ($c = 5$) under each calibration scheme: (a) Type-I error, (b) power,
+with 5th--95th percentiles over calibration sets.}
+\label{fig:adaptive}
+\end{figure}
+
+\subsection{Trajectory calibration}\label{sec:sim-trajectory}
+
+We calibrate the rejection threshold on 200 null runs (Theorem~\ref{thm:trajectory}), with the checker fixed at
+$\lambda = 1.645$. The marginal rule has 10.2\% Type-I error and 74.5\% power, and the PAC rule ($\alpha_{\mathrm{in}} = 0.08$,
+$\gamma = 0.02$) 4.6\% and 58.1\%, more than the capped method and with no labels (Figure~\ref{fig:trajectory}). Type-I
+error is about 10\% for every checker, including none; the checker now affects only power, which falls to 43.8\%
+without it. Under the adaptive designer, calibrating on adaptive null runs keeps Type-I error at 9.7--10.0\%, with PAC
+power 22.2\% at $\rho = 0.4$ against 5.6\% per state.
+
+The guarantee depends on the calibration nulls. When they differ from the deployed ones, Type-I error rises to
+12--28\% with the checker and up to 74\% without it; the worst case is ``easy'' nulls, such as permuted data, in which
+calibration violators have uniform p-values. Calibrating on non-adaptive nulls under an adaptive designer gives
+21--58\%.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{08_power_vs_checker.png}
+\caption{Trajectory calibration on 200 null runs against the checker's strictness: (a) power, (b) Type-I error.}
+\label{fig:trajectory}
+\end{figure}

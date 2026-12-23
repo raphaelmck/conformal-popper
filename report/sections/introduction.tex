@@ -1,0 +1,29 @@
+\section{Introduction}\label{sec:intro}
+
+POPPER \citep{popper} validates a natural-language hypothesis $H$, such as ``the new website design increases the
+purchase rate'', by sequential falsification. A language-model designer proposes falsification tests, each with a null
+sub-hypothesis $h_i^0$ that should hold if $H$ is false; an executor writes and runs code to test it; and each p-value
+is turned into an e-value. The hypothesis is validated once the product of e-values reaches $1/\alpha$, and Ville's
+inequality bounds the probability of validating a false $H$ by $\alpha$.
+
+The bound requires every test to be \emph{valid}: whenever the main null $H_0$ holds, the test's null must hold too
+($H_0 \subseteq h_i^0$). Comparing users who \emph{chose} the new design with those who did not is not valid, since
+self-selection produces a difference even if the design has no effect, and one such test can validate a false
+hypothesis. POPPER's only safeguard is a relevance checker: a language model scores each proposal on a six-level
+rubric, and proposals scoring at least $0.8$ are kept. The threshold is set by hand, the rubric measures relevance
+rather than implication, and nothing bounds how often an invalid test gets through.
+
+Conformal calibration bounds the rate at which a checker accepts invalid proposals, using only labelled examples and
+exchangeability. We study what this buys at the level of a whole run:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item We prove the checker's miss-rate guarantees, marginal and training-conditional, and three end-to-end bounds:
+  a union bound, which is vacuous at realistic sizes; a capped e-value rule, which certifies Type-I error from a few
+  hundred labels; and calibration of the rejection threshold on null runs, which needs no labels. We extend the
+  checker's guarantee to an adaptive designer and show by counterexample why the naive extension fails
+  (Section~\ref{sec:theory}).
+  \item We measure Type-I error and power for each method in a toy model of POPPER, and show where each one breaks
+  (Section~\ref{sec:sim}).
+  \item We run the real agent with a local language model on synthetic tasks with known answers, and find the
+  assumptions of the theory failing (Section~\ref{sec:popper}).
+\end{enumerate}
