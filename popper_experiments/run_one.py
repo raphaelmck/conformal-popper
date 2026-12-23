@@ -30,6 +30,7 @@ from popper.agent import SequentialFalsificationTest  # noqa: E402
 from popper.utils import CustomDataLoader  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from scorers import SCORER_NAMES, make_scorer  # noqa: E402
 from worlds import WORLDS  # noqa: E402
 
 
@@ -51,7 +52,13 @@ def parse_args():
     parser.add_argument("--max-retry", type=int, default=5)
     parser.add_argument("--max-failed", type=int, default=10)
     parser.add_argument("--no-checker", action="store_true", help="disable the relevance checker")
-    parser.add_argument("--threshold", type=float, default=0.8, help="accept iff score >= threshold")
+    parser.add_argument("--threshold", type=float, default=0.8,
+                        help="accept iff score >= threshold (for a conformal rule 'score > lambda', "
+                             "pass the next float above lambda)")
+    parser.add_argument("--scorer", default="popper", choices=("popper",) + SCORER_NAMES,
+                        help="checker score: POPPER's own checker, or one from scorers.py")
+    parser.add_argument("--scorer-k", type=int, default=5, help="samples for the sampled scorers")
+    parser.add_argument("--scorer-model", default=None, help="model for the scorer (default: --model)")
     parser.add_argument("--run-id", default=None)
     args = parser.parse_args()
     if bool(args.world) == bool(args.data_dir):
@@ -80,6 +87,8 @@ def main():
         f.write(json.dumps({"event": "meta", "run_id": run_id, **meta, "data_dir": str(data_dir),
                             "hypothesis": hypothesis, "domain": domain, "model": args.model,
                             "relevance_checker": not args.no_checker, "threshold": args.threshold,
+                            "scorer": args.scorer, "scorer_k": args.scorer_k,
+                            "scorer_model": args.scorer_model or args.model,
                             "alpha": args.alpha, "max_tests": args.max_tests,
                             "max_failed": args.max_failed}) + "\n")
 
@@ -96,6 +105,8 @@ def main():
         domain=domain,
         relevance_checker=not args.no_checker,
         relevance_threshold=args.threshold,
+        relevance_scorer=None if args.scorer == "popper" else make_scorer(
+            args.scorer, model=args.scorer_model or args.model, k=args.scorer_k),
         use_react_agent=True,
         proposal_log_path=args.log,
         run_id=run_id,
