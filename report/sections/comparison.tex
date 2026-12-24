@@ -1,0 +1,26 @@
+\subsection{Summary}\label{sec:summary}
+
+Table~\ref{tab:summary} collects the safeguards at the default parameters and a nominal or certified level of 10\%.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llllrr}
+\toprule
+method & Type-I bound & data & fails when & Type-I & power \\
+\midrule
+fixed threshold ($\lambda = 1.645$) & none & none & score scale shifts & 7.9 & 70.7 \\
+conformal, uncapped ($\delta = 0.05$) & $\alpha + M\delta = 1.1$ (vacuous) & 100 violators & no certificate & 7.9 & 68.6 \\
+union bound, PAC (Thm.~\ref{thm:union}) & $\alpha_{\mathrm{in}} + M\delta_U + \gamma_U \le 0.10$ & 2{,}000 violators & $n < 1{,}116$ & 0.1 & 7.5 \\
+capped e-values (Thm.~\ref{thm:capped}) & $\alpha_{\mathrm{in}} + \gamma_q \le 0.10$ & 600 labels & designer adapts & 0.7 & 35.6 \\
+per-state capped (Prop.~\ref{prop:state}) & $\alpha_{\mathrm{in}} + \sum_s \gamma_s \le 0.10$ & 20{,}000 labels & state misses history & 1.0 & 40.9 \\
+trajectory, marginal (Thm.~\ref{thm:trajectory}) & $0.10$ on average & 200 null runs & null tasks differ & 10.2 & 74.5 \\
+trajectory, PAC (Thm.~\ref{thm:trajectory}) & $0.08$ w.p.\ $\ge 0.98$ & 200 null runs & null tasks differ & 4.6 & 58.1 \\
+\bottomrule
+\end{tabular}
+\caption{Guarantees, data, failure modes and simulated performance (\%) at the defaults ($M = 20$, $\mu = 2$,
+$\pi = 0.2$, no adaptation). Per-state calibration beats the static capped rule here only because its $20{,}000$
+pilot labels give a tighter $\delta'_0$.}
+\label{tab:summary}
+\end{table}

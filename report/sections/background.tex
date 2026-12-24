@@ -1,0 +1,20 @@
+\section{Background}\label{sec:background}
+
+\paragraph{E-values.}
+An \emph{e-value} is a non-negative random variable with expectation at most $1$ under the null. If
+$\EE[e_i \mid \F_{i-1}] \le 1$ for every $i$, the product $E_t = \prod_{i \le t} e_i$ is a non-negative
+supermartingale with $E_0 = 1$, and Ville's inequality \citep{ville} gives $\PP(\sup_t E_t \ge 1/\alpha) \le \alpha$.
+The bound holds at any data-dependent stopping time \citep{ramdas-savi}. A valid p-value becomes an e-value through a
+calibrator \citep{vovk-wang}; POPPER uses $e = \kappa p^{\kappa - 1}$ with $\kappa = 1/2$.
+
+\paragraph{POPPER.}
+In each round the designer sees $H$, a summary of the data, the earlier tests with their p-values, and the
+rejected proposals. The checker scores each proposal in $\{0.1, 0.2, 0.4, 0.6, 0.8, 1.0\}$ and accepts scores of at
+least $0.8$. A run stops when $E_t \ge 1/\alpha$, which validates $H$, or at a limit on tests or failures.
+
+\paragraph{Conformal calibration.}
+Split conformal methods \citep{vovk-alrw, lei-split, gentle-intro} turn exchangeable calibration scores into a
+threshold with a finite-sample error guarantee, either \emph{marginal}, on average over calibration sets, or
+\emph{training-conditional} (PAC), for the calibration set at hand with high probability
+\citep{vovk-conditional, ltt}. Weighted and adaptive variants handle shift and feedback
+\citep{tibshirani-shift, gibbs-candes, barber-beyond}.

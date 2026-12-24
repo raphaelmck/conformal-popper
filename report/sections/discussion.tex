@@ -1,0 +1,36 @@
+\section{Discussion}\label{sec:discussion}
+
+Proposal-level certificates hold for every $P \in H_0$ that satisfies Assumption~\ref{as:pvalue}, but they cost
+power and break when the designer adapts. Trajectory calibration recovers much of the power, but its guarantee is an
+average over null tasks. Our results suggest the following.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Labelled proposals, non-adaptive designer.} Use the capped rule (Theorem~\ref{thm:capped}) with a cap
+  between 3 and 5. The union bound needs far more labelled violators once runs are longer than about 10 proposals.
+  \item \textbf{Adaptive designer.} Calibrate per state with training-conditional bounds
+  (Proposition~\ref{prop:state}), which keeps useful power only when the checker separates valid from invalid
+  proposals well ($\mu \approx 4$), or stop showing the designer which proposals were rejected.
+  \item \textbf{Realistic null tasks available.} Calibrate the run's threshold on null runs with the PAC rule
+  (Theorem~\ref{thm:trajectory}), which needs no labels and has more power.
+\end{itemize}
+
+Trajectory calibration moves the work from labelling proposals to building about 200 null tasks that match
+deployment. Permutation nulls remove the confounding that makes invalid tests dangerous, so structured synthetic
+worlds like ours are a better start.
+
+\paragraph{Limitations.}
+The toy model satisfies Assumption~\ref{as:pvalue} by construction, its designer adapts only through a capped
+rejection count, and the per-state simulation pools visits within pilot runs. The study of the real agent is small:
+one local model, four null pilot runs labelled by a single annotator, and a bank of 38 proposals that we wrote
+ourselves, with no full multi-seed runs using the implication scorer. All the checkers we study read only the
+proposal text, while validity depends on the code that runs.
+
+\paragraph{Future work.}
+Weighted \citep{tibshirani-shift, barber-beyond} and adaptive \citep{gibbs-candes} conformal methods could handle
+shift between a labelled bank and live proposals. Conformal selection \citep{jin-candes} targets the share of
+violating tests among accepted ones, the $q$ that the capped bound needs. A checker that reads the executor's code
+before its p-value is admitted would address the mismatch between proposal and code.
+
+\paragraph{Code.}
+The simulation library, notebooks, synthetic worlds, proposal bank and changes to POPPER are at
+\url{https://github.com/raphaelmck/conformal-popper}.

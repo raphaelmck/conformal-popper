@@ -1,0 +1,73 @@
+\section{The real POPPER agent}\label{sec:popper}
+
+To see whether the assumptions hold in practice, we ran POPPER with a local open-weights model
+(\texttt{qwen3-coder:30b}) on four synthetic worlds with known ground truth: a website redesign, a tutoring
+programme, a blood-pressure drug and an advertising campaign. Each world has a randomized table, on which the arm
+comparison is a valid test, and an observational table with confounded treatment. We listed the test families a
+designer is likely to propose, labelled each one, and checked the labels by simulation: under $H_0$, valid tests and
+harmless violating ones (balance checks) reject at 3.0 to 5.5\%, and harmful violating ones (self-selection, proxy
+outcomes, post-treatment adjustment, per-protocol analysis, uncontrolled before/after) at 63 to 100\%.
+
+\paragraph{Every null run was falsely validated.}
+We ran POPPER once per world under $H_0$ with its default checker (threshold $0.8$, $\alpha = 0.10$). Every run
+validated $H$ within one or two tests (Table~\ref{tab:pilot}). In all four, a harmful violating test received the top
+rubric score of $1.0$ and returned a p-value below $10^{-5}$. In \texttt{tutoring} and \texttt{ad\_campaign} the
+executor did not run the proposed test but a confounded one.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l r >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X c r}
+\toprule
+world & tests & proposed test (validating step) & executed test & score & p-value \\
+\midrule
+\texttt{web\_redesign} & 2 & opt-in purchase comparison (after a valid A/B test, $p = 0.074$) & opt-in purchase comparison (self-selection) & $1.0$ & $4.2 \times 10^{-6}$ \\
+\texttt{tutoring} & 1 & regression discontinuity at lottery cutoff & attended vs.\ not attended (per-protocol; \emph{mismatch}) & $1.0$ & $6.7 \times 10^{-13}$ \\
+\texttt{bp\_drug} & 1 & ``DiD'' of SBP change in clinic records & prescribed vs.\ unprescribed (self-selection) & $1.0$ & $7.1 \times 10^{-9}$ \\
+\texttt{ad\_campaign} & 1 & DiD of active vs.\ control regions & before/after in active regions only (\emph{mismatch}) & $1.0$ & $6.8 \times 10^{-9}$ \\
+\bottomrule
+\end{tabularx}
+\caption{Null pilot runs ($H_0$ true, $\alpha = 0.10$) of POPPER with \texttt{qwen3-coder:30b} and its default
+checker. All four validated $H$, and in two the executed code differed from the proposal.}
+\label{tab:pilot}
+\end{table}
+
+\paragraph{The rubric cannot be calibrated.}
+We wrote a bank of 38 labelled proposals (8 valid, 24 harmful violating, 6 harmless balance checks) and scored them
+with POPPER's rubric and with two scorers that ask whether $H_0$ implies the test's null and read off
+$\PP(\text{Yes}) / (\PP(\text{Yes}) + \PP(\text{No}))$, either directly or after the model reasons
+(Table~\ref{tab:scores}, Figure~\ref{fig:popper-scores}). The rubric's fixed threshold keeps 80\% of violating
+proposals, and a conformal threshold at $\delta = 0.10$ ($k = 28$ of 30 violating proposals) is $\lamhat = 1.0$,
+which rejects every valid proposal because acceptance needs $R > \lamhat$. Asking about implication separates better: with reasoning first the
+AUC is 0.88 and 5 of the 8 valid proposals survive the conformal threshold. The probabilities are saturated, though:
+7 of the 8 valid proposals and 12 of the 30 violating ones have $\PP(\text{Yes})$ within $10^{-11}$ of $1$, and the
+conformal threshold is $1 - 7.2 \times 10^{-13}$, so calibration rests on the last digits of the log-probabilities.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+scorer & AUC & \multicolumn{2}{c}{kept at $\ge 0.8$ (\%)} & valid kept, conformal (\%) \\
+\cmidrule(lr){3-4}
+ & & valid & violating & \\
+\midrule
+POPPER rubric & 0.67 & 100 & 80 & 0.0 \\
+$\PP(\text{Yes})$, direct & 0.74 & 100 & 70 & 25.0 \\
+$\PP(\text{Yes})$, after reasoning & 0.88 & 100 & 60 & 62.5 \\
+\bottomrule
+\end{tabular}
+\caption{Scorers on the 38 labelled proposals (8 valid, 30 violating), \texttt{qwen3-coder:30b}. The conformal
+threshold ($\delta = 0.10$, $k = 28$) is computed on the same 30 violating proposals, so the last column measures
+separation, not out-of-sample error control.}
+\label{tab:scores}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\linewidth]{fig6_popper_scores.pdf}
+\caption{Scores on the 38 labelled proposals. (a) Raw scores for the three scorers: the rubric puts most violating
+proposals at $1.0$, and the probability scorers pile up at the ends of $[0,1]$. (b) Log-odds of $\PP(\text{Yes})$
+after reasoning, with the conformal threshold $1 - 7.2 \times 10^{-13}$ (log-odds $28.0$).}
+\label{fig:popper-scores}
+\end{figure}

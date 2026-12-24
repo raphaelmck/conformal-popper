@@ -1,0 +1,45 @@
+% The report. Each section is a file in sections/; the theory sections are shared with theory.tex.
+\documentclass[11pt]{article}
+\newcommand{\thsection}{\subsection}
+\newcommand{\simref}{Section~\ref{sec:sim-adaptive}}
+\input{preamble}
+
+\title{Conformal Safeguards for Automated Scientific Discovery}
+\author{Rapha\"el Michnik and Cassie Bastress\\[0.3em] \normalsize MATH 598: Topics in Probability and Statistics (Conformal Prediction), McGill University}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/setup}
+
+\section{Theory}\label{sec:theory}
+\input{sections/theory-intro}
+\input{sections/calibrator}
+\input{sections/checker}
+\input{sections/bounds}
+\input{sections/adaptive}
+\input{sections/trajectory}
+
+\input{sections/simulations}
+\input{sections/comparison}
+
+\input{sections/popper}
+\input{sections/assumptions}
+\FloatBarrier
+
+\input{sections/discussion}
+\input{sections/conclusion}
+
+{\small
+\setlength{\bibsep}{2pt plus 1pt}
+\bibliographystyle{abbrvnat}
+\bibliography{references}
+}
+
+
+\end{document}

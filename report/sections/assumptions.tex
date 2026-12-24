@@ -1,0 +1,15 @@
+\thsection{Where the assumptions fail in POPPER}\label{sec:assumptions}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Assumption~\ref{as:pvalue}.} All tests in a run reuse the same data, the designer sees earlier
+  p-values, and the executor may retry the code until something runs. Valid tests can therefore return
+  anti-conservative p-values given the past. Theorems~\ref{thm:union} and~\ref{thm:capped} rely on the assumption;
+  Theorem~\ref{thm:trajectory} does not.
+  \item \textbf{What the checker sees.} The checker scores proposal text, but $V_i$ is a property of the executed
+  code. In 2 of our 4 pilot runs of the real agent, the executor ran a different test from the one proposed. A
+  checker calibrated on text cannot bound the miss rate of the executed tests, which is what the theorems use.
+  \item \textbf{Exchangeability under adaptation.} Rejected proposals are fed back to the designer, so the scores of
+  later violating proposals can shift (Section~\ref{sec:adaptive}).
+  \item \textbf{Calibration and deployment.} A checker calibrated on hand-written violating proposals and deployed on
+  the designer's proposals has no guarantee unless the two are exchangeable.
+\end{itemize}
