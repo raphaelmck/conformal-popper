@@ -1,7 +1,7 @@
 % The report. Each section is a file in sections/; the theory sections are shared with theory.tex.
 \documentclass[11pt]{article}
 \newcommand{\thsection}{\subsection}
-\newcommand{\simref}{, Section~\ref{sec:sim-adaptive}}
+\newcommand{\simref}{Section~\ref{sec:sim-adaptive}}
 \input{preamble}
 
 \title{Conformal Safeguards for Automated Scientific Discovery}
@@ -30,12 +30,16 @@
 
 \input{sections/popper}
 \input{sections/assumptions}
+\FloatBarrier
 
 \input{sections/discussion}
 \input{sections/conclusion}
 
+{\small
+\setlength{\bibsep}{2pt plus 1pt}
 \bibliographystyle{abbrvnat}
 \bibliography{references}
+}
 
 
 \end{document}

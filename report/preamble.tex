@@ -1,6 +1,7 @@
 % Shared preamble for main.tex (the report) and theory.tex (the theory on its own).
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
+\usepackage{microtype}
 \usepackage{amsmath}
 \usepackage{amsthm}
 \usepackage{amssymb}
@@ -11,11 +12,16 @@
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{caption}
+\usepackage{placeins}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
 
-\graphicspath{{../figures/}}
+\graphicspath{{figures/}{../figures/}}
 \captionsetup{font=small,labelfont=bf}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\bottomfraction}{0.75}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.75}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}[theorem]{Lemma}
@@ -37,5 +43,5 @@
 
 % Theory sections are top-level in theory.tex and subsections of the Theory section in main.tex.
 \providecommand{\thsection}{\section}
-% Pointer from the theory to the simulation section; empty when the theory is compiled on its own.
-\providecommand{\simref}{}
+% Pointer from the theory to the simulation section; falls back when theory.tex is compiled alone.
+\providecommand{\simref}{the accompanying simulation study}

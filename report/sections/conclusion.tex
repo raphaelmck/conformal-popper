@@ -1,7 +1,8 @@
 \section{Conclusion}\label{sec:conclusion}
 
-POPPER's Type-I guarantee rests on a relevance checker with no guarantee of its own. Conformal calibration controls
-how often the checker accepts invalid tests, but turning this into control of a run's Type-I error costs a large
-loss of power, breaks under an adaptive designer unless the checker is recalibrated per state, or requires realistic
-null tasks. In the real agent the binding constraints were not statistical: the checker judged text while the
-executor ran different code, and the relevance rubric could not tell valid tests from invalid ones.
+POPPER's Type-I guarantee rests on a relevance checker that has no guarantee of its own. Conformal calibration fixes
+this for single proposals, but a run-level bound costs either thousands of labels (union bound), power (capped
+e-values), per-state pilots (adaptive designer), or realistic null tasks (trajectory calibration). In the real
+agent the main problems came before calibration: the rubric did not separate valid from invalid tests, and the
+executor ran tests other than the ones approved. Formal safeguards for automated discovery will need calibrated
+checkers and checks on the code the agent actually runs.

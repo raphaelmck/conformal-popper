@@ -43,6 +43,23 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/02_power.ipynb
 - `check_worlds.py`: confirms every family label by simulation and writes `results/phase1_world_checks.csv`.
 - `run_one.py`: one POPPER run on a world (`--world NAME --seed S [--h-true]`) or on a folder of CSVs, appending JSONL records to `--log`. Run it with POPPER's environment, from a scratch directory: the agent executes the code it writes.
 - `labels.py`: exports logged proposals to a CSV for hand labelling (`export`) and compares two labellers (`agreement`). See `LABELLING.md` for the rules and the family lists.
+- `proposal_bank.py`, `scorers.py`, `score_bank.py`, `summarize_scores.py`: development bank of 38 hand-written labelled proposals across the four worlds, alternative implication-based scorers (0–100 rating and direct/reasoning-first token-level $\mathbb{P}(\text{Yes})$), scoring driver, and summary/plotting script (`results/popper/phase2_score_summary.csv`).
+- `run_e2e.py`: end-to-end driver comparing POPPER's default checker against a calibrated implication scorer across seeds and worlds.
+
+## Report
+
+`report/` contains the LaTeX sources and compiled PDFs for the MATH 598 final project report:
+
+- `report/main.tex` → `report/main.pdf`: full report (theory, toy simulations, and real-agent diagnostic study).
+- `report/theory.tex` → `report/theory.pdf`: standalone compilation of the shared theory sections in `report/sections/`.
+- `report/make_figures.py`: regenerates the publication-ready vector PDF figures in `report/figures/` from `toy_popper.py` and `results/popper/phase2_bank_scores.jsonl`.
+
+To recompile the report from `report/`:
+
+```bash
+latexmk -pdf main.tex
+latexmk -pdf theory.tex
+```
 
 ## Main findings
 
